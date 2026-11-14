@@ -20,6 +20,7 @@ import {
 } from '../utils/farsi';
 import { computeSubjectProgress } from '../utils/scoring';
 import { getAttemptSummary } from '../utils/examAttempts';
+import { SubjectTrendChart } from './SubjectTrendChart';
 
 interface DashboardViewProps {
   exams: ExamSession[];
@@ -394,128 +395,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   روند درصد در آزمون‌ها (
                   {selectedSubjectFilter === 'ALL' ? 'همه دروس' : selectedSubjectFilter})
                 </span>
-                <div className="flex items-center gap-4 text-xs">
-                  <span className="flex items-center gap-1.5 text-[#6338F9] font-medium">
-                    <span className="w-2.5 h-2.5 rounded-full bg-[#6338F9] inline-block" />
-                    درصد با نمره منفی
-                  </span>
-                  <span className="flex items-center gap-1.5 text-emerald-600 font-medium">
-                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block" />
-                    درصد خام
-                  </span>
-                </div>
+                <span className="text-[11px] text-slate-500">
+                  {selectedSubjectFilter === 'ALL'
+                    ? 'هر درس با رنگ خودش و بر اساس تاریخ واقعی آزمون‌ها'
+                    : 'روند درصد خام و با نمره منفی بر اساس تاریخ آزمون'}
+                </span>
               </div>
 
               {filteredTrendExams.length > 0 && (
-                <div className="w-full overflow-x-auto">
-                  <svg viewBox="0 0 520 200" className="w-full h-48 min-w-[320px]">
-                    {[0, 25, 50, 75, 100].map((val) => {
-                      const y = 165 - (val / 100) * 135;
-                      return (
-                        <g key={val}>
-                          <line
-                            x1="45"
-                            y1={y}
-                            x2="495"
-                            y2={y}
-                            stroke="#E2E8F0"
-                            strokeDasharray="4 4"
-                            strokeWidth="1"
-                          />
-                          <text
-                            x="38"
-                            y={y + 4}
-                            textAnchor="end"
-                            className="text-[10px] fill-slate-400 tabular-farsi"
-                          >
-                            {toFarsiDigits(val)}٪
-                          </text>
-                        </g>
-                      );
-                    })}
-
-                    {(() => {
-                      const items = filteredTrendExams.slice(-8);
-                      const count = items.length;
-                      const getX = (idx: number) =>
-                        count === 1 ? 270 : 65 + (idx / (count - 1)) * 410;
-                      const getY = (pct: number) => {
-                        const clamped = Math.max(0, Math.min(100, pct));
-                        return 165 - (clamped / 100) * 135;
-                      };
-
-                      const rawPoints = items
-                        .map((ex, idx) => `${getX(idx)},${getY(ex.scoreSummary!.rawPercentage)}`)
-                        .join(' ');
-                      const netPoints = items
-                        .map((ex, idx) => `${getX(idx)},${getY(ex.scoreSummary!.netPercentage)}`)
-                        .join(' ');
-
-                      return (
-                        <>
-                          {count > 1 && (
-                            <>
-                              <polyline
-                                fill="none"
-                                stroke="#10B981"
-                                strokeWidth="2.5"
-                                strokeDasharray="5 3"
-                                points={rawPoints}
-                              />
-                              <polyline
-                                fill="none"
-                                stroke="#6338F9"
-                                strokeWidth="3"
-                                points={netPoints}
-                              />
-                            </>
-                          )}
-                          {items.map((ex, idx) => {
-                            const cx = getX(idx);
-                            const cyNet = getY(ex.scoreSummary!.netPercentage);
-                            const cyRaw = getY(ex.scoreSummary!.rawPercentage);
-                            return (
-                              <g key={ex.id}>
-                                <circle
-                                  cx={cx}
-                                  cy={cyRaw}
-                                  r="4"
-                                  fill="#10B981"
-                                  stroke="#FFFFFF"
-                                  strokeWidth="1.5"
-                                />
-                                <circle
-                                  cx={cx}
-                                  cy={cyNet}
-                                  r="5.5"
-                                  fill="#6338F9"
-                                  stroke="#FFFFFF"
-                                  strokeWidth="2"
-                                />
-                                <text
-                                  x={cx}
-                                  y={cyNet - 10}
-                                  textAnchor="middle"
-                                  className="text-[10px] font-bold fill-[#6338F9] tabular-farsi"
-                                >
-                                  {formatFarsiPercent(ex.scoreSummary!.netPercentage, 0)}
-                                </text>
-                                <text
-                                  x={cx}
-                                  y="186"
-                                  textAnchor="middle"
-                                  className="text-[10px] fill-slate-500"
-                                >
-                                  {ex.title.slice(0, 10)}
-                                </text>
-                              </g>
-                            );
-                          })}
-                        </>
-                      );
-                    })()}
-                  </svg>
-                </div>
+                <SubjectTrendChart
+                  exams={filteredTrendExams}
+                  subjectFilter={selectedSubjectFilter}
+                  onSelectExam={onSelectExam}
+                />
               )}
             </div>
 

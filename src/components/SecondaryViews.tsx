@@ -47,6 +47,7 @@ import {
 import { computeSubjectProgress } from '../utils/scoring';
 import { getAttemptSummary } from '../utils/examAttempts';
 import { ALLOWED_MODELS, MODEL_LABELS, isAllowedModel } from '../utils/aiModels';
+import { SubjectTrendChart } from './SubjectTrendChart';
 import { PWAInstallButton } from './PWAInstallButton';
 
 /* ==========================================
@@ -375,6 +376,22 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             </div>
           </div>
 
+          {/* نمودار مقایسه روند دروس بر اساس تاریخ واقعی آزمون */}
+          <div className="bg-white rounded-2xl border border-indigo-100/80 p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <BarChart3 className="w-4 h-4 text-[#6338F9]" />
+                <h2 className="text-base font-bold text-slate-900">
+                  روند دروس بر اساس تاریخ آزمون
+                </h2>
+              </div>
+              <span className="text-[11px] text-slate-500">
+                هر درس رنگ خودش را دارد؛ محور افقی تاریخ واقعی ثبت آزمون است.
+              </span>
+            </div>
+            <SubjectTrendChart exams={completed} subjectFilter="ALL" onSelectExam={onSelectExam} />
+          </div>
+
           {/* کارت‌های نمودار پیشرفت اختصاصی هر درس */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {subjectStats.map((st) => (
@@ -427,8 +444,13 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                       className="space-y-1 cursor-pointer group"
                     >
                       <div className="flex items-center justify-between text-xs">
-                        <span className="text-slate-700 group-hover:text-[#6338F9] font-medium">
-                          {toFarsiDigits(idx + 1)}. {item.title}
+                        <span className="text-slate-700 group-hover:text-[#6338F9] font-medium flex items-center gap-1.5 min-w-0">
+                          <span className="truncate">
+                            {toFarsiDigits(idx + 1)}. {item.title}
+                          </span>
+                          <span className="text-[10px] text-slate-400 tabular-farsi shrink-0">
+                            {item.dateLabel}
+                          </span>
                         </span>
                         <span className="tabular-farsi font-bold text-slate-800">
                           نمره منفی: {formatFarsiPercent(item.netPercentage, 1)} (خام:{' '}
