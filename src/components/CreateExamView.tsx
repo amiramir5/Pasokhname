@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import {
   ArrowRight,
   Sparkles,
@@ -42,6 +42,7 @@ import {
   getStoredGeminiApiKey,
 } from '../utils/pdfAndVision';
 import { PdfPagePicker } from './PdfPagePicker';
+import { estimateDifficultyScore, levelFromScore } from '../utils/examDifficulty';
 
 interface CreateExamViewProps {
   initialFocusMode?: 'form' | 'ai_key' | 'ai_slicer';
@@ -57,6 +58,8 @@ interface CreateExamViewProps {
     questionCount: number;
     durationMinutes: number;
     difficulty: DifficultyLevel;
+    difficultyScore?: number;
+    difficultyAuto?: boolean;
     hasNegativeMarking: boolean;
     showScoreImmediately: boolean;
     answerKey: Record<number, OptionChoice>;
@@ -96,6 +99,7 @@ export const CreateExamView: React.FC<CreateExamViewProps> = ({
   const [questionCountStr, setQuestionCountStr] = useState<string>('۲۰');
   const [durationStr, setDurationStr] = useState<string>('۲۰');
   const [difficulty, setDifficulty] = useState<DifficultyLevel>('متوسط');
+  const [isAutoDifficulty, setIsAutoDifficulty] = useState<boolean>(true);
   const [hasNegativeMarking, setHasNegativeMarking] = useState<boolean>(defaultNegativeMarking);
   const [showScoreImmediately, setShowScoreImmediately] = useState<boolean>(
     defaultShowScoreImmediately
@@ -192,6 +196,19 @@ export const CreateExamView: React.FC<CreateExamViewProps> = ({
 
   const questionCount = Math.max(1, Math.min(200, parseFarsiInt(questionCountStr, 20)));
   const durationMinutes = Math.max(1, Math.min(360, parseFarsiInt(durationStr, 20)));
+
+  // سطح سختی خودکار: امتیاز خام از مشخصات فعلی فرم ساخته می‌شود و بعد از ساخت آزمون
+  // نسبت به سابقه‌ی آزمون‌های قبلی نهایی/بازمحاسبه می‌شود.
+  const difficultyEstimate = useMemo(() => {
+    const score = estimateDifficultyScore({
+      questionCount,
+      durationMinutes,
+      subject,
+      topic,
+      hasNegativeMarking,
+    });
+    return { score, level: levelFromScore(score) };
+  }, [questionCount, durationMinutes, subject, topic, hasNegativeMarking]);
 
   // اعمال نتیجه استخراج کلید روی فرم
   const applyExtractedKey = (
@@ -724,7 +741,9 @@ export const CreateExamView: React.FC<CreateExamViewProps> = ({
       topic: topic.trim(),
       questionCount,
       durationMinutes,
-      difficulty,
+      difficulty: isAutoDifficulty ? difficultyEstimate.level : difficulty,
+      difficultyScore: isAutoDifficulty ? difficultyEstimate.score : undefined,
+      difficultyAuto: isAutoDifficulty,
       hasNegativeMarking,
       showScoreImmediately,
       answerKey,
@@ -855,20 +874,60 @@ export const CreateExamView: React.FC<CreateExamViewProps> = ({
           </div>
 
           {/* سطح سختی */}
-          <div className="space-y-1.5">
-            <label htmlFor="exam-difficulty" className="block text-xs font-semibold text-slate-700">
-              سطح سختی
-            </label>
-            <select
-              id="exam-difficulty"
-              value={difficulty}
-              onChange={(e) => setDifficulty(e.target.value as DifficultyLevel)}
-              className="w-full px-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white focus:border-[#6338F9] focus:outline-none text-sm text-slate-900"
-            >
-              <option value="آسان">آسان</option>
-              <option value="متوسط">متوسط</option>
-              <option value="سخت">سخت</option>
-            </select>
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="exam-difficulty" className="block text-xs font-semibold text-slate-700">
+                سطح سختی
+              </label>
+              <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 cursor-pointer">
+                <span>تشخیص خودکار</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={isAutoDifficulty}
+                  aria-label="تشخیص خودکار سطح سختی"
+                  onClick={() => setIsAutoDifficulty((value) => !value)}
+                  className={`w-9 h-5 rounded-full transition-colors p-0.5 flex items-center cursor-pointer ${
+                    isAutoDifficulty ? 'bg-[#6338F9] justify-start' : 'bg-slate-300 justify-end'
+                  }`}
+                >
+                  <span className="w-4 h-4 rounded-full bg-white shadow-xs block" />
+                </button>
+              </label>
+            </div>
+
+            {isAutoDifficulty ? (
+              <div className="rounded-xl border border-[#6338F9]/25 bg-[#F8F6FF] p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-bold text-[#6338F9]">{difficultyEstimate.level}</span>
+                  <span className="text-[10px] text-slate-500 tabular-farsi">
+                    امتیاز سختی: {toFarsiDigits(difficultyEstimate.score)} از ۱۰۰
+                  </span>
+                </div>
+                <div className="h-1.5 rounded-full bg-white overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-l from-[#6338F9] to-[#9B7BFF] transition-all"
+                    style={{ width: `${difficultyEstimate.score}%` }}
+                  />
+                </div>
+                <p className="text-[10.5px] text-slate-500 leading-relaxed">
+                  بر اساس زمان هر سوال، تعداد سوال، درس و نمره منفی محاسبه می‌شود. پس از ثبت،
+                  نسبت به سابقه‌ی آزمون‌های شما تنظیم می‌شود: اگر بعداً آزمون سخت‌تری اضافه کنید،
+                  سطح این آزمون خودکار یک پله پایین می‌آید.
+                </p>
+              </div>
+            ) : (
+              <select
+                id="exam-difficulty"
+                value={difficulty}
+                onChange={(e) => setDifficulty(e.target.value as DifficultyLevel)}
+                className="w-full px-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white focus:border-[#6338F9] focus:outline-none text-sm text-slate-900"
+              >
+                <option value="آسان">آسان</option>
+                <option value="متوسط">متوسط</option>
+                <option value="سخت">سخت</option>
+              </select>
+            )}
           </div>
 
           {/* سوییچ‌های تنظیمات تصحیح */}

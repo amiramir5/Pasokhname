@@ -10,6 +10,10 @@ import {
 import { calculateExamScore } from './utils/scoring';
 import { getExamGroupId, getNextAttemptNumber, getAttemptSummary } from './utils/examAttempts';
 import {
+  computeAutoDifficultyLevels,
+  deriveExamDifficultyScore,
+} from './utils/examDifficulty';
+import {
   saveExamImagesToIDB,
   loadExamImagesFromIDB,
   deleteExamImagesFromIDB,
@@ -177,6 +181,22 @@ export default function App() {
     }
   }, [settings.fontStyle]);
 
+  /**
+   * سطح سختی خودکار همه آزمون‌های خودکار را نسبت به سابقه بازمحاسبه می‌کند؛
+   * اضافه شدن یک آزمون سخت‌تر می‌تواند سطح آزمون‌های قبلی را یک پله پایین بیاورد.
+   */
+  const applyAutoDifficulty = (list: ExamSession[]): ExamSession[] => {
+    const levels = computeAutoDifficultyLevels(list);
+    return list.map((exam) => {
+      if (exam.difficultyAuto === false) return exam;
+      const level = levels.get(exam.id);
+      if (!level) return exam;
+      const score = exam.difficultyScore ?? deriveExamDifficultyScore(exam);
+      if (exam.difficulty === level && exam.difficultyScore === score) return exam;
+      return { ...exam, difficulty: level, difficultyScore: score };
+    });
+  };
+
   // ساخت آزمون جدید و ورود مستقیم به جلسه آزمون
   const handleCreateExam = (config: {
     title: string;
@@ -185,6 +205,8 @@ export default function App() {
     questionCount: number;
     durationMinutes: number;
     difficulty: DifficultyLevel;
+    difficultyScore?: number;
+    difficultyAuto?: boolean;
     hasNegativeMarking: boolean;
     showScoreImmediately: boolean;
     answerKey: Record<number, OptionChoice>;
@@ -218,6 +240,8 @@ export default function App() {
       questionCount: config.questionCount,
       durationMinutes: config.durationMinutes,
       difficulty: config.difficulty,
+      difficultyScore: config.difficultyScore,
+      difficultyAuto: config.difficultyAuto,
       hasNegativeMarking: config.hasNegativeMarking,
       showScoreImmediately: config.showScoreImmediately,
       status: 'in_progress',
@@ -227,7 +251,7 @@ export default function App() {
     };
 
     void saveExamImagesToIDB(newExam.id, config.croppedImagesByQuestion);
-    setExams((prev) => [newExam, ...prev]);
+    setExams((prev) => applyAutoDifficulty([newExam, ...prev]));
     setRunningExamId(newExam.id);
     setReportExamId(null);
   };
@@ -299,11 +323,22 @@ export default function App() {
     setRunningExamId(newExamId);
   }, []);
 
-  const handleDeleteExam = (examId: string) => {    void deleteExamImagesFromIDB(examId);
-    setExams((prev) => prev.filter((e) => e.id !== examId));
+  const handleDeleteExam = (examId: string) => {
+    void deleteExamImagesFromIDB(examId);
+    setExams((prev) => applyAutoDifficulty(prev.filter((e) => e.id !== examId)));
     if (runningExamId === examId) setRunningExamId(null);
     if (reportExamId === examId) setReportExamId(null);
   };
+
+  // با باز شدن برنامه، سطح‌های خودکار قدیمی هم با سابقه‌ی فعلی هم‌تراز می‌شوند
+  useEffect(() => {
+    setExams((prev) => {
+      const next = applyAutoDifficulty(prev);
+      const changed = next.some((exam, index) => exam !== prev[index]);
+      return changed ? next : prev;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [exams]);
 
   // خروجی فایل پشتیبان (Export Backup)
   const handleExportBackup = () => {

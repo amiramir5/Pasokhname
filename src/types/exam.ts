@@ -55,6 +55,10 @@ export interface ExamSession {
   questionCount: number;
   durationMinutes: number;
   difficulty: DifficultyLevel;
+  /** امتیاز خام سختی (۰ تا ۱۰۰) که مبنای سطح‌بندی خودکار است */
+  difficultyScore?: number;
+  /** اگر false باشد، سطح سختی دستی است و با آزمون‌های جدید بازمحاسبه نمی‌شود */
+  difficultyAuto?: boolean;
   hasNegativeMarking: boolean;
   showScoreImmediately: boolean;
   status: 'in_progress' | 'completed';
