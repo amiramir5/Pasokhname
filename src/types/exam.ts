@@ -1,3 +1,4 @@
+import type { QuestionDifficulty } from '../utils/difficultyRubric';
 export type OptionChoice = 1 | 2 | 3 | 4;
 
 /**
@@ -68,7 +69,8 @@ export interface ExamSession {
   difficulty: DifficultyLevel;
   /** امتیاز خام سختی (۰ تا ۱۰۰) که مبنای سطح‌بندی خودکار است */
   difficultyScore?: number;
-  /** اگر false باشد، سطح سختی دستی است و با آزمون‌های جدید بازمحاسبه نمی‌شود */
+  difficultyAnalysis?: QuestionDifficulty[];
+  /** اگر true باشد سطح از تحلیل محتوای سؤال‌ها گرفته شده، نه زمان یا سایر آزمون‌ها. */
   difficultyAuto?: boolean;
   hasNegativeMarking: boolean;
   showScoreImmediately: boolean;
@@ -116,4 +118,8 @@ export interface BoundingBoxQuestion {
   ymax: number; // 0..1000
   xmax: number; // 0..1000
   croppedDataUrl?: string;
+  sourceText?: string;
+  detectionSource?: 'text' | 'vision' | 'manual';
+  reviewReasons?: string[];
+  reviewed?: boolean;
 }

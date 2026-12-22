@@ -183,8 +183,7 @@ export default function App() {
   }, [settings.fontStyle]);
 
   /**
-   * سطح سختی خودکار همه آزمون‌های خودکار را نسبت به سابقه بازمحاسبه می‌کند؛
-   * اضافه شدن یک آزمون سخت‌تر می‌تواند سطح آزمون‌های قبلی را یک پله پایین بیاورد.
+   * سطح سختی از تحلیل محتوای همان آزمون؛ مستقل از زمان و آزمون‌های دیگر.
    */
   const applyAutoDifficulty = (list: ExamSession[]): ExamSession[] => {
     const levels = computeAutoDifficultyLevels(list);
@@ -192,7 +191,7 @@ export default function App() {
       if (exam.difficultyAuto === false) return exam;
       const level = levels.get(exam.id);
       if (!level) return exam;
-      const score = exam.difficultyScore ?? deriveExamDifficultyScore(exam);
+      const score = deriveExamDifficultyScore(exam);
       if (exam.difficulty === level && exam.difficultyScore === score) return exam;
       return { ...exam, difficulty: level, difficultyScore: score };
     });
@@ -208,6 +207,7 @@ export default function App() {
     durationMinutes: number;
     difficulty: DifficultyLevel;
     difficultyScore?: number;
+    difficultyAnalysis?: ExamSession['difficultyAnalysis'];
     difficultyAuto?: boolean;
     hasNegativeMarking: boolean;
     showScoreImmediately: boolean;
@@ -244,6 +244,7 @@ export default function App() {
       durationMinutes: config.durationMinutes,
       difficulty: config.difficulty,
       difficultyScore: config.difficultyScore,
+      difficultyAnalysis: config.difficultyAnalysis,
       difficultyAuto: config.difficultyAuto,
       hasNegativeMarking: config.hasNegativeMarking,
       showScoreImmediately: config.showScoreImmediately,

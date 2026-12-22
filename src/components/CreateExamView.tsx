@@ -48,6 +48,10 @@ import { ExamSectionsEditor, newSection, SUBJECTS } from './ExamSectionsEditor';
 import { AIProviderSettings } from './AIProviderSettings';
 import { getAIProvider } from '../utils/groq';
 import { validateSections } from '../utils/examSections';
+import { CropEditor } from './CropEditor';
+import { moveBox, setBound, reviewBoxes, type Bounds } from '../utils/questionLayout';
+import { analyzeQuestionDifficulty } from '../utils/analyzeDifficulty';
+import type { QuestionDifficulty } from '../utils/difficultyRubric';
 
 interface CreateExamViewProps {
   initialFocusMode?: 'form' | 'ai_key' | 'ai_slicer';
@@ -65,6 +69,7 @@ interface CreateExamViewProps {
     durationMinutes: number;
     difficulty: DifficultyLevel;
     difficultyScore?: number;
+    difficultyAnalysis?: QuestionDifficulty[];
     difficultyAuto?: boolean;
     hasNegativeMarking: boolean;
     showScoreImmediately: boolean;
@@ -133,6 +138,37 @@ export const CreateExamView: React.FC<CreateExamViewProps> = ({
   } | null>(null);
   const [selectedBoxId, setSelectedBoxId] = useState<string | null>(null);
   const [fallbackPageIndices, setFallbackPageIndices] = useState<number[]>([]);
+  const [manualPageIndex, setManualPageIndex] = useState(0);
+  const [cropHistory, setCropHistory] = useState<BoundingBoxQuestion[][]>([]);
+  const originalBoxes = useRef(new Map<string, Bounds>());
+  const [difficultyAnalysis, setDifficultyAnalysis] = useState<{ fingerprint: string; questions: QuestionDifficulty[] } | null>(null);
+  const [isAnalyzingDifficulty, setIsAnalyzingDifficulty] = useState(false);
+  const [difficultyMessage, setDifficultyMessage] = useState('');
+  const sourceIdentity = useRef({ pages: renderedPages, version: 0 });
+  if (sourceIdentity.current.pages !== renderedPages) sourceIdentity.current = { pages: renderedPages, version: sourceIdentity.current.version + 1 };
+  const cropFingerprint = JSON.stringify([sourceIdentity.current.version, detectedBoxes.map(b => [b.id, b.pageIndex, b.questionNumber, b.xmin, b.ymin, b.xmax, b.ymax])]);
+  const currentFingerprint = useRef(cropFingerprint); currentFingerprint.current = cropFingerprint;
+  const cropWarnings = useMemo(() => reviewBoxes(detectedBoxes), [detectedBoxes]);
+
+  // Crop edits are synchronous. Only attach an asynchronous image if its bounds are still current.
+  useEffect(() => {
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      const pending = detectedBoxes.filter(b => !b.croppedDataUrl);
+      const updates = await Promise.all(pending.map(async box => {
+        const page = renderedPages[box.pageIndex];
+        if (!page) return null;
+        try { return { box, image: await cropImageFromBoundingBox(page.dataUrl, box) }; }
+        catch { return null; }
+      }));
+      if (cancelled || !updates.some(Boolean)) return;
+      setDetectedBoxes(previous => previous.map(box => {
+        const update = updates.find(u => u?.box === box);
+        return update ? { ...box, croppedDataUrl: update.image } : box;
+      }));
+    }, 120);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [detectedBoxes, renderedPages]);
 
   // وضعیت کلید Gemini API برای نمایش راهنمای سریع در صورت نبود کلید
   const [hasAnyAIKey, setHasAnyAIKey] = useState<boolean>(() => Boolean(getStoredGeminiApiKey()));
@@ -194,18 +230,28 @@ export const CreateExamView: React.FC<CreateExamViewProps> = ({
     setSections(previous => previous.length === 1 ? [{ ...previous[0], questionCount: Math.min(200, Math.max(1, count)) }] : previous);
   };
 
-  // سطح سختی خودکار: امتیاز خام از مشخصات فعلی فرم ساخته می‌شود و بعد از ساخت آزمون
-  // نسبت به سابقه‌ی آزمون‌های قبلی نهایی/بازمحاسبه می‌شود.
+  // No timer/count-based guess: missing content analysis stays explicitly unknown.
   const difficultyEstimate = useMemo(() => {
-    const score = estimateDifficultyScore({
-      questionCount,
-      durationMinutes,
-      subject,
-      topic,
-      hasNegativeMarking,
-    });
-    return { score, level: levelFromScore(score) };
-  }, [questionCount, durationMinutes, subject, topic, hasNegativeMarking]);
+    const questions = difficultyAnalysis?.fingerprint === cropFingerprint ? difficultyAnalysis.questions : [];
+    const score = estimateDifficultyScore(questions);
+    const complete = questions.length === questionCount && Array.from({ length: questionCount }, (_, i) => i + 1).every(n => questions.some(q => q.questionNumber === n));
+    return { score, level: score === undefined ? undefined : levelFromScore(score), questions, complete };
+  }, [difficultyAnalysis, cropFingerprint, questionCount]);
+
+  const handleAnalyzeDifficulty = async () => {
+    const ready = detectedBoxes.filter(b => b.croppedDataUrl);
+    if (!ready.length || ready.length !== detectedBoxes.length) { setDifficultyMessage('ابتدا سؤال‌ها را بارگذاری و برش‌ها را بازبینی کن.'); return; }
+    if (new Set(ready.map(b => b.questionNumber)).size !== ready.length) { setDifficultyMessage('شماره‌های تکراری را اصلاح کن.'); return; }
+    const fingerprint = cropFingerprint;
+    setIsAnalyzingDifficulty(true); setDifficultyMessage('در حال بررسی نوع سؤال، استدلال، ترکیب مفاهیم، محاسبات و دام گزینه‌ها...');
+    try {
+      const questions = await analyzeQuestionDifficulty(ready, done => setDifficultyMessage(`بررسی ${toFarsiDigits(done)} از ${toFarsiDigits(ready.length)} سؤال`));
+      if (currentFingerprint.current !== fingerprint) { setDifficultyMessage('کادرها حین تحلیل تغییر کردند؛ تحلیل را دوباره اجرا کن.'); return; }
+      setDifficultyAnalysis({ fingerprint, questions });
+      setDifficultyMessage(`${toFarsiDigits(questions.length)} از ${toFarsiDigits(ready.length)} سؤال قابل تحلیل بود. این ارزیابی مدل است، نه سختی قطعی یا آماری.`);
+    } catch (err) { setDifficultyMessage(err instanceof Error ? err.message : 'تحلیل سختی ناموفق بود.'); }
+    finally { setIsAnalyzingDifficulty(false); }
+  };
 
   // اعمال نتیجه استخراج کلید روی فرم
   const applyExtractedKey = (
@@ -389,6 +435,7 @@ export const CreateExamView: React.FC<CreateExamViewProps> = ({
 
   // تشخیص و برش سوالات روی صفحات رندرشده (مشترک بین آپلود مستقیم و محدوده انتخاب‌شده)
   const runQuestionSlicing = async (allPages: RenderedPageImage[]) => {
+    setCropHistory([]); originalBoxes.current.clear(); setManualPageIndex(0);
     setRenderedPages(allPages);
     const allBoxes: BoundingBoxQuestion[] = [];
     const usedNumbers = new Set<number>();
@@ -414,7 +461,7 @@ export const CreateExamView: React.FC<CreateExamViewProps> = ({
       for (const b of boxes) {
         // حفظ شماره سوال واقعی تشخیص‌داده‌شده توسط AI در صورت معتبر و یکتا بودن
         let assignedNum = b.questionNumber;
-        if (!assignedNum || assignedNum < 1 || usedNumbers.has(assignedNum)) {
+        if (!assignedNum || assignedNum < 1) {
           while (usedNumbers.has(nextQNum)) nextQNum++;
           assignedNum = nextQNum;
         }
@@ -444,7 +491,7 @@ export const CreateExamView: React.FC<CreateExamViewProps> = ({
           : '';
         setSlicerStatus({
           type: 'success',
-          text: `${toFarsiDigits(allBoxes.length)} سوال به صورت خودکار تشخیص داده شد و برش خورد!${modelNote} می‌توانید کادر هر سوال را بازبینی یا تنظیم کنید.`,
+          text: `${toFarsiDigits(allBoxes.length)} کادر پیشنهادی ساخته شد.${modelNote} کامل بودن صورت سؤال، شکل‌ها و چهار گزینه را بازبینی کن.`,
         });
       }
     } else {
@@ -640,26 +687,30 @@ export const CreateExamView: React.FC<CreateExamViewProps> = ({
   };
 
   // تغییر ابعاد باکس برش یک سوال توسط کاربر
-  const handleUpdateBoxBounds = async (
+  const handleUpdateBoxBounds = (
     boxId: string,
     field: 'ymin' | 'ymax' | 'xmin' | 'xmax',
     newValue: number
   ) => {
     const target = detectedBoxes.find((b) => b.id === boxId);
     if (!target) return;
-    const page = renderedPages[target.pageIndex];
-    if (!page) return;
+    editCropBox(boxId, setBound(target, field, newValue));
+  };
 
-    const updatedBox: BoundingBoxQuestion = {
-      ...target,
-      [field]: Math.max(0, Math.min(1000, newValue)),
-    };
-    updatedBox.croppedDataUrl = await cropImageFromBoundingBox(page.dataUrl, updatedBox);
-
-    setDetectedBoxes((prev) => prev.map((b) => (b.id === boxId ? updatedBox : b)));
+  const editCropBox = (boxId: string, bounds: Bounds, wholePage = false) => {
+    const target = detectedBoxes.find(b => b.id === boxId);
+    if (!target) return;
+    setCropHistory(history => [...history.slice(-29), detectedBoxes]);
+    const dx = bounds.xmin - target.xmin, dy = bounds.ymin - target.ymin;
+    setDetectedBoxes(previous => previous.map(box => {
+      if (box.id !== boxId && !(wholePage && box.pageIndex === target.pageIndex)) return box;
+      if (!originalBoxes.current.has(box.id)) originalBoxes.current.set(box.id, { xmin: box.xmin, xmax: box.xmax, ymin: box.ymin, ymax: box.ymax });
+      return { ...box, ...(wholePage ? moveBox(box, dx, dy) : bounds), croppedDataUrl: undefined, reviewed: false };
+    }));
   };
 
   const handleUpdateBoxQuestionNumber = (boxId: string, qNum: number) => {
+    setCropHistory(history => [...history.slice(-29), detectedBoxes]);
     const safeNum = Math.max(1, Math.min(500, qNum));
     setDetectedBoxes((prev) =>
       prev.map((b) => (b.id === boxId ? { ...b, questionNumber: safeNum } : b))
@@ -668,8 +719,8 @@ export const CreateExamView: React.FC<CreateExamViewProps> = ({
 
   const handleAddManualCropBox = async () => {
     if (renderedPages.length === 0) return;
-    const pageIndex = 0;
-    const newQNum = detectedBoxes.length + 1;
+    const pageIndex = Math.min(manualPageIndex, renderedPages.length - 1);
+    const newQNum = Math.max(0, ...detectedBoxes.map(b => b.questionNumber)) + 1;
     const newBox: BoundingBoxQuestion = {
       id: `manual-${Date.now()}`,
       pageIndex,
@@ -678,16 +729,19 @@ export const CreateExamView: React.FC<CreateExamViewProps> = ({
       xmin: 30,
       ymax: 400,
       xmax: 970,
+      detectionSource: 'manual',
     };
     newBox.croppedDataUrl = await cropImageFromBoundingBox(renderedPages[pageIndex].dataUrl, newBox);
+    setCropHistory(history => [...history.slice(-29), detectedBoxes]);
     setDetectedBoxes((prev) => [...prev, newBox]);
     setSelectedBoxId(newBox.id);
   };
 
   const handleDeleteCropBox = (boxId: string) => {
+    setCropHistory(history => [...history.slice(-29), detectedBoxes]);
     setDetectedBoxes((prev) => {
       const filtered = prev.filter((b) => b.id !== boxId);
-      return filtered.map((b, idx) => ({ ...b, questionNumber: idx + 1 }));
+      return filtered;
     });
   };
 
@@ -716,6 +770,11 @@ export const CreateExamView: React.FC<CreateExamViewProps> = ({
 
   const handleSubmitCreateExam = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isAnalyzingDifficulty || isSlicingQuestions || detectedBoxes.some(b => !b.croppedDataUrl)) { setFormError('صبر کن پردازش سؤال‌ها تمام شود.'); return; }
+    if (new Set(detectedBoxes.map(b => b.questionNumber)).size !== detectedBoxes.length || detectedBoxes.some(b => b.questionNumber > questionCount)) {
+      setFormError('شمارهٔ کادرها باید یکتا و در محدودهٔ تعداد سؤال آزمون باشد؛ شماره‌ها یا تعداد سؤال را اصلاح کن.'); return;
+    }
+    if (isAutoDifficulty && !difficultyEstimate.complete) { setFormError('برای سختی خودکار، تحلیل محتوای همهٔ سؤال‌ها لازم است. تحلیل را اجرا کن یا سطح را دستی انتخاب کن.'); return; }
     const sectionError = validateSections(sections);
     if (sectionError) { setFormError(sectionError); return; }
     if (sections.some(s => !SUBJECTS.includes(s.subject)) || new Set(sections.map(s => s.subject)).size !== sections.length) {
@@ -742,8 +801,9 @@ export const CreateExamView: React.FC<CreateExamViewProps> = ({
       topic: topic.trim(),
       questionCount,
       durationMinutes,
-      difficulty: isAutoDifficulty ? difficultyEstimate.level : difficulty,
+      difficulty: isAutoDifficulty ? difficultyEstimate.level! : difficulty,
       difficultyScore: isAutoDifficulty ? difficultyEstimate.score : undefined,
+      difficultyAnalysis: isAutoDifficulty ? difficultyEstimate.questions : undefined,
       difficultyAuto: isAutoDifficulty,
       hasNegativeMarking,
       showScoreImmediately,
@@ -837,22 +897,31 @@ export const CreateExamView: React.FC<CreateExamViewProps> = ({
             {isAutoDifficulty ? (
               <div className="rounded-xl border border-[#6338F9]/25 bg-[#F8F6FF] p-3 space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-bold text-[#6338F9]">{difficultyEstimate.level}</span>
+                  <span className="text-sm font-bold text-[#6338F9]">{difficultyEstimate.level || 'هنوز تحلیل نشده'}{difficultyEstimate.level && !difficultyEstimate.complete ? ' (بخشی از سؤال‌ها)' : ''}</span>
                   <span className="text-[10px] text-slate-500 tabular-farsi">
-                    امتیاز سختی: {toFarsiDigits(difficultyEstimate.score)} از ۱۰۰
+                    {difficultyEstimate.score === undefined ? 'نیازمند محتوای سؤال' : `امتیاز: ${toFarsiDigits(difficultyEstimate.score)} از ۱۰۰`}
                   </span>
                 </div>
                 <div className="h-1.5 rounded-full bg-white overflow-hidden">
                   <div
                     className="h-full rounded-full bg-gradient-to-l from-[#6338F9] to-[#9B7BFF] transition-all"
-                    style={{ width: `${difficultyEstimate.score}%` }}
+                    style={{ width: `${difficultyEstimate.score ?? 0}%` }}
                   />
                 </div>
                 <p className="text-[10.5px] text-slate-500 leading-relaxed">
-                  بر اساس زمان هر سوال، تعداد سوال، درس و نمره منفی محاسبه می‌شود. پس از ثبت،
-                  نسبت به سابقه‌ی آزمون‌های شما تنظیم می‌شود: اگر بعداً آزمون سخت‌تری اضافه کنید،
-                  سطح این آزمون خودکار یک پله پایین می‌آید.
+                  بر اساس خود سؤال‌ها: میزان استدلال، ترکیب مفاهیم، محاسبات و دام گزینه‌ها.
+                  زمان، تعداد سؤال و آزمون‌های دیگر هیچ اثری ندارند. ابتدا برش‌ها را بازبینی کن.
                 </p>
+                <button type="button" onClick={handleAnalyzeDifficulty} disabled={isAnalyzingDifficulty || isSlicingQuestions || detectedBoxes.length === 0}
+                  className="rounded-lg bg-[#6338F9] px-3 py-2 text-xs text-white disabled:opacity-50 hover:bg-[#5027D5] focus-visible:outline-2 focus-visible:outline-violet-600">
+                  {isAnalyzingDifficulty ? 'در حال تحلیل محتوای سؤال‌ها...' : 'تحلیل نوع و سختی سؤال‌ها با مدل'}
+                </button>
+                {difficultyMessage && <p role="status" className="text-xs text-slate-700">{difficultyMessage}</p>}
+                {difficultyEstimate.questions.length > 0 && <details className="text-xs text-slate-700"><summary className="cursor-pointer">دلیل سختی هر سؤال ({toFarsiDigits(difficultyEstimate.questions.length)})</summary>
+                  <ul className="max-h-60 overflow-auto space-y-2 mt-2">{difficultyEstimate.questions.map(q => <li key={q.questionNumber}>
+                    <strong>سؤال {toFarsiDigits(q.questionNumber)} · {q.questionType} · {levelFromScore(q.score)}</strong><p>{q.reason}</p>
+                  </li>)}</ul>
+                </details>}
               </div>
             ) : (
               <select
@@ -1456,6 +1525,22 @@ export const CreateExamView: React.FC<CreateExamViewProps> = ({
                 </div>
               )}
 
+              {renderedPages.length > 0 && <div className="flex flex-wrap gap-2 items-center text-xs">
+                <label>صفحهٔ افزودن کادر <select aria-label="صفحه برای کادر دستی" value={manualPageIndex} onChange={e => setManualPageIndex(Number(e.target.value))} className="rounded border border-slate-300 bg-white p-2">
+                  {renderedPages.map((p, i) => <option key={i} value={i}>صفحه {toFarsiDigits(p.pageNumber)}</option>)}
+                </select></label>
+                <button type="button" onClick={handleAddManualCropBox} className="rounded-lg border border-slate-300 bg-white p-2 hover:bg-slate-100">افزودن کادر دستی</button>
+                <button type="button" disabled={!cropHistory.length} onClick={() => {
+                  const last = cropHistory[cropHistory.length - 1];
+                  if (last) { setDetectedBoxes(last); setCropHistory(h => h.slice(0, -1)); }
+                }} className="rounded-lg border border-slate-300 bg-white p-2 hover:bg-slate-100 disabled:opacity-40">واگرد آخرین ویرایش</button>
+                <button type="button" onClick={() => {
+                  setCropHistory(h => [...h.slice(-29), detectedBoxes]);
+                  setDetectedBoxes(previous => previous.map((b, i) => ({ ...b, questionNumber: i + 1 })));
+                }} className="rounded-lg border border-slate-300 bg-white p-2 hover:bg-slate-100">شماره‌گذاری مجدد از ۱ به ترتیب فهرست</button>
+                <span>نیازمند بازبینی: {toFarsiDigits(detectedBoxes.filter(b => !b.reviewed || (cropWarnings.get(b.id)?.length ?? 0) > 0).length)}</span>
+              </div>}
+
               {/* نمایش باکس‌های برش‌خورده و امکان تنظیم دقیق کادر هر سوال */}
               {detectedBoxes.length > 0 && (
                 <div className="space-y-4">
@@ -1475,7 +1560,7 @@ export const CreateExamView: React.FC<CreateExamViewProps> = ({
 
                   <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
                     {/* لیست کارت‌های سوالات برش‌خورده */}
-                    <div className="md:col-span-7 space-y-2.5 max-h-80 overflow-y-auto pl-1">
+                    <div className="md:col-span-4 space-y-2.5 max-h-80 overflow-y-auto pl-1">
                       {detectedBoxes.map((box) => {
                         const isSelected = box.id === selectedBoxId;
                         return (
@@ -1493,6 +1578,7 @@ export const CreateExamView: React.FC<CreateExamViewProps> = ({
                                 باکس سوال {toFarsiDigits(box.questionNumber)} (صفحه{' '}
                                 {toFarsiDigits(renderedPages[box.pageIndex]?.pageNumber ?? box.pageIndex + 1)})
                               </span>
+                              <span className="text-[10px] text-amber-800">{box.reviewed ? 'بازبینی شد' : 'پیشنهادی'}{(cropWarnings.get(box.id)?.length ?? 0) > 0 ? ' · هشدار' : ''}</span>
                               <button
                                 type="button"
                                 onClick={(ev) => {
@@ -1519,7 +1605,7 @@ export const CreateExamView: React.FC<CreateExamViewProps> = ({
                     </div>
 
                     {/* کنترلر تنظیم کادر برش سوال انتخاب‌شده */}
-                    <div className="md:col-span-5 bg-slate-50 rounded-xl border border-slate-200 p-3.5 space-y-3">
+                    <div className="md:col-span-8 min-w-0 bg-slate-50 rounded-xl border border-slate-200 p-3.5 space-y-3">
                       {(() => {
                         const activeBox =
                           detectedBoxes.find((b) => b.id === selectedBoxId) || detectedBoxes[0];
@@ -1554,6 +1640,16 @@ export const CreateExamView: React.FC<CreateExamViewProps> = ({
                               </div>
                             </div>
 
+                            {renderedPages[activeBox.pageIndex] && <CropEditor key={activeBox.id} box={activeBox} page={renderedPages[activeBox.pageIndex]}
+                              warnings={cropWarnings.get(activeBox.id) || []}
+                              onChange={(bounds, wholePage) => editCropBox(activeBox.id, bounds, wholePage)}
+                              onUndo={() => { const last = cropHistory[cropHistory.length - 1]; if (last) { setDetectedBoxes(last); setCropHistory(h => h.slice(0, -1)); } }}
+                              canUndo={cropHistory.length > 0}
+                              onReset={() => { const original = originalBoxes.current.get(activeBox.id); if (original) editCropBox(activeBox.id, original); }}
+                              onConfirm={() => setDetectedBoxes(previous => previous.map(b => b.id === activeBox.id ? { ...b, reviewed: true, reviewReasons: [] } : b))}
+                            />}
+
+                            <details><summary className="text-xs cursor-pointer">اسلایدرهای تنظیم کادر</summary>
                             <div className="space-y-1.5">
                               <label className="block text-[11px] text-slate-600">
                                 مرز بالای سوال: {toFarsiDigits(activeBox.ymin)}
@@ -1638,6 +1734,7 @@ export const CreateExamView: React.FC<CreateExamViewProps> = ({
                               با تغییر اسلایدرهای بالا و پایین، تصویر برش‌خورده سوال{' '}
                               {toFarsiDigits(activeBox.questionNumber)} در لحظه به‌روزرسانی می‌شود.
                             </p>
+                            </details>
                           </>
                         );
                       })()}

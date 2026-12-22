@@ -7,6 +7,7 @@ import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
 import { requestGroq, GroqTask } from './src/utils/groq';
 import { callCustomProvider } from './src/utils/customProvider';
+import { DIFFICULTY_PROMPT } from './src/utils/difficultyRubric';
 
 dotenv.config();
 
@@ -303,7 +304,7 @@ async function startServer() {
   });
   app.post('/api/ai/custom', localOnly, async (req, res) => {
     const { task, payload } = req.body || {};
-    if (!['test', 'detect', 'answers'].includes(task) || !payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    if (!['test', 'detect', 'answers', 'difficulty'].includes(task) || !payload || typeof payload !== 'object' || Array.isArray(payload)) {
       res.status(400).json({ error: 'درخواست سرویس سفارشی معتبر نیست.' }); return;
     }
     if (!process.env.CUSTOM_AI_API_KEY || !process.env.CUSTOM_AI_BASE_URL || !process.env.CUSTOM_AI_MODEL) {
@@ -322,13 +323,33 @@ async function startServer() {
       return;
     }
     const task = req.body?.task as GroqTask;
-    if (!['test', 'detect', 'answers'].includes(task) || !req.body?.payload || typeof req.body.payload !== 'object') {
+    if (!['test', 'detect', 'answers', 'difficulty'].includes(task) || !req.body?.payload || typeof req.body.payload !== 'object') {
       res.status(400).json({ error: 'درخواست Groq معتبر نیست.' });
       return;
     }
     const key = req.get('x-groq-api-key') || process.env.GROQ_API_KEY || '';
     try { res.json(await requestGroq(key, task, req.body.payload)); }
     catch (error) { res.status(502).json({ error: error instanceof Error ? error.message : 'خطای Groq' }); }
+  });
+
+  app.post('/api/ai/difficulty', async (req, res) => {
+    const origin = req.get('origin');
+    if (origin && origin !== `${req.protocol}://${req.get('host')}`) { res.status(403).json({ error: 'مبدأ مجاز نیست.' }); return; }
+    const key = resolveApiKey(req);
+    if (!key) { res.status(400).json({ error: 'کلید Gemini تنظیم نشده است.' }); return; }
+    const { textInput, imagesBase64 } = req.body || {};
+    if (typeof textInput !== 'string' || !Array.isArray(imagesBase64) || imagesBase64.length < 1 || imagesBase64.length > 3 ||
+      imagesBase64.some(img => !img || typeof img.data !== 'string' || !/^data:image\/jpeg;base64,[A-Za-z0-9+/=\s]+$/.test(img.data))) {
+      res.status(400).json({ error: 'تصویر سؤال معتبر نیست.' }); return;
+    }
+    try {
+      const result = await createGenAIClient(key).models.generateContent({ model: FAST_MODEL,
+        contents: [{ role: 'user', parts: [{ text: `${DIFFICULTY_PROMPT}\n${textInput}` },
+          ...imagesBase64.map(img => ({ inlineData: { mimeType: 'image/jpeg', data: img.data.split(',')[1] } }))] }],
+        config: { responseMimeType: 'application/json', httpOptions: { timeout: 120000 } },
+      });
+      res.set('Cache-Control', 'no-store').json(JSON.parse(result.text || '{}'));
+    } catch { res.status(502).json({ error: 'تحلیل Gemini ناموفق بود؛ اتصال و سهمیه را بررسی کن.' }); }
   });
 
   // 0. Endpoint: Check server AI key status

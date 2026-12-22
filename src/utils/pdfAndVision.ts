@@ -6,6 +6,7 @@ import { toFarsiDigits, fromFarsiDigits } from './farsi';
 import { FAST_MODEL } from './aiModels';
 import { callGroq, getAIProvider, GROQ_VISION_MODEL } from './groq';
 import { callCustomProvider, getCustomProvider } from './customProvider';
+import { boxesFromText, nearestBlankRow } from './questionLayout';
 import {
   testConnectionInBrowser,
   detectQuestionsInBrowser,
@@ -196,85 +197,13 @@ async function extractPdfTextQuestionBoxes(
 ): Promise<BoundingBoxQuestion[]> {
   try {
     const textContent = await page.getTextContent();
-    interface Anchor {
-      qNum: number;
-      xNorm: number;
-      yNorm: number;
-    }
-    const anchors: Anchor[] = [];
-    const seenNums = new Set<number>();
-
-    for (const [itemIndex, rawItem] of textContent.items.entries()) {
-      if (!('str' in rawItem) || !Array.isArray(rawItem.transform)) continue;
-      const text = fromFarsiDigits(rawItem.str).trim();
-      if (!text) continue;
-
-      // تطبیق شروع شماره سوال مثل "11-" یا "۷." یا "(3)" (و پرهیز از اعداد 4 رقمی یا گزینه‌های 1) 2) 3) 4))
-      // Some PDFs store the question number and its following dash as separate glyph runs.
-      const next = textContent.items[itemIndex + 1];
-      const splitDash = /^\d{1,3}$/.test(text) && next && 'str' in next &&
-        /^[-–]$/.test(next.str.trim()) &&
-        Math.abs(next.transform[5] - rawItem.transform[5]) < 2 &&
-        Math.abs(next.transform[4] + next.width - rawItem.transform[4]) < 5;
-      const m = (splitDash ? `${text}-` : text).match(/^(?:\((\d{1,3})\)|(\d{1,3})\s*[-–.])(?:\s|$)/);
-      if (!m) continue;
-      const qNum = Number(m[1] || m[2]);
-      if (!Number.isInteger(qNum) || qNum < 1 || qNum > 300 || seenNums.has(qNum)) continue;
-
-      const [, , , , tx, ty] = rawItem.transform;
-      const [vx, vy] = viewport.convertToViewportPoint(tx, ty);
-      const xNorm = Math.max(0, Math.min(1000, Math.round((vx / viewport.width) * 1000)));
-      const yNorm = Math.max(0, Math.min(1000, Math.round((vy / viewport.height) * 1000)));
-
-      // نادیده گرفتن هدر و فوتر خیلی بالا/پایین
-      if (yNorm < 40 || yNorm > 960) continue;
-
-      seenNums.add(qNum);
-      anchors.push({ qNum, xNorm, yNorm });
-    }
-
-    if (anchors.length < 2) return [];
-
-    // تشخیص دوستونی بودن بر اساس موقعیت X شماره‌های سوال
-    const rightAnchors = anchors.filter((a) => a.xNorm >= 480);
-    const leftAnchors = anchors.filter((a) => a.xNorm < 480);
-    const isTwoColumn = rightAnchors.length >= 1 && leftAnchors.length >= 1;
-
-    const buildColumnBoxes = (
-      colAnchors: Anchor[],
-      xmin: number,
-      xmax: number
-    ): BoundingBoxQuestion[] => {
-      const sorted = [...colAnchors].sort((a, b) => a.yNorm - b.yNorm);
-      return sorted.map((anc, idx) => {
-        const contentBottom = Math.max(anc.yNorm + 35, ...textContent.items.flatMap(item => {
-          if (!('str' in item) || !item.str.trim()) return [];
-          const [x, y] = viewport.convertToViewportPoint(item.transform[4], item.transform[5]);
-          const xn = x / viewport.width * 1000, yn = y / viewport.height * 1000;
-          return xn >= xmin && xn <= xmax && yn >= anc.yNorm && yn < 940 ? [yn + 8] : [];
-        }));
-        const nextY = idx + 1 < sorted.length ? sorted[idx + 1].yNorm - 14 : contentBottom;
-        const ymin = Math.max(0, anc.yNorm - 18);
-        const ymax = Math.min(990, Math.max(ymin + 55, nextY));
-        return {
-          id: `p${pageIndex}-txt-q${anc.qNum}-${idx}`,
-          pageIndex,
-          questionNumber: anc.qNum,
-          ymin,
-          xmin,
-          ymax,
-          xmax,
-        };
-      });
-    };
-
-    if (isTwoColumn) {
-      return [
-        ...buildColumnBoxes(rightAnchors, 495, 980),
-        ...buildColumnBoxes(leftAnchors, 20, 505),
-      ];
-    }
-    return buildColumnBoxes(anchors, 20, 980);
+    return boxesFromText(textContent.items.flatMap(item => {
+      if (!('str' in item) || !item.str.trim()) return [];
+      const [x, y] = viewport.convertToViewportPoint(item.transform[4], item.transform[5]);
+      return [{ text: item.str, x: x / viewport.width * 1000, y: y / viewport.height * 1000,
+        width: item.width * viewport.scale / viewport.width * 1000,
+        height: item.height * viewport.scale / viewport.height * 1000 }];
+    }), pageIndex);
   } catch {
     return [];
   }
@@ -501,10 +430,9 @@ export function cropImageFromBoundingBox(
       const w = img.naturalWidth;
       const h = img.naturalHeight;
 
-      // حاشیه امن اضافی (Padding) هنگام برش روی تصویر واقعی:
-      // ۱.۵٪ حاشیه افقی و ۱.۵٪ حاشیه عمودی تا هیچ گزینه‌ای لب‌به‌لب نماند
-      const padXPx = Math.round(w * 0.015);
-      const padYPx = Math.round(h * 0.015);
+      // The editor overlay is the exact crop. Hidden padding included adjacent questions.
+      const padXPx = 0;
+      const padYPx = 0;
 
       const rawX1 = Math.floor((Math.min(box.xmin, box.xmax) / 1000) * w);
       const rawY1 = Math.floor((Math.min(box.ymin, box.ymax) / 1000) * h);
@@ -516,8 +444,8 @@ export function cropImageFromBoundingBox(
       const x2 = Math.min(w, rawX2 + padXPx);
       const y2 = Math.min(h, rawY2 + padYPx);
 
-      const cropW = Math.max(40, x2 - x1);
-      const cropH = Math.max(30, y2 - y1);
+      const cropW = Math.max(1, x2 - x1);
+      const cropH = Math.max(1, y2 - y1);
 
       const canvas = document.createElement('canvas');
       canvas.width = cropW;
@@ -690,7 +618,7 @@ export async function detectQuestionBandsVisualFallback(
 /**
  * فراخوانی سرور هوش مصنوعی Gemini Vision جهت تشخیص دقیق مستطیل هر سوال در صفحه آزمون
  */
-export async function detectQuestionsOnPageWithAI(
+async function detectQuestionsOnPageRaw(
   page: RenderedPageImage,
   pageIndex: number,
   startingQuestionNumber: number,
@@ -727,7 +655,7 @@ export async function detectQuestionsOnPageWithAI(
         const [ymin, xmin, ymax, xmax] = coords.map(value => Math.max(0, Math.min(1000, value)));
         if (ymax - ymin < 15 || xmax - xmin < 20) continue;
         const number = Number(raw.questionNumber);
-        const box: BoundingBoxQuestion = { id: `groq-${pageIndex}-${index}`, pageIndex, questionNumber: Number.isInteger(number) && number > 0 ? number : startingQuestionNumber + index, ymin: Math.max(0, ymin - 10), xmin: Math.max(0, xmin - 10), ymax: Math.min(1000, ymax + 10), xmax: Math.min(1000, xmax + 10) };
+        const box: BoundingBoxQuestion = { id: `groq-${pageIndex}-${index}`, pageIndex, questionNumber: Number.isInteger(number) && number > 0 ? number : startingQuestionNumber + index, ymin, xmin, ymax, xmax };
         box.croppedDataUrl = await cropImageFromBoundingBox(page.dataUrl, box);
         boxes.push(box);
       }
@@ -787,10 +715,8 @@ export async function detectQuestionsOnPageWithAI(
         const boxes: BoundingBoxQuestion[] = [];
         for (let i = 0; i < data.questions.length; i++) {
           const q = data.questions[i];
-          const ymin = Math.max(0, Math.min(990, Number(q.ymin) || 0));
-          const xmin = Math.max(0, Math.min(990, Number(q.xmin) || 20));
-          const ymax = Math.max(ymin + 15, Math.min(1000, Number(q.ymax) || 1000));
-          const xmax = Math.max(xmin + 20, Math.min(1000, Number(q.xmax) || 980));
+          if (!q || [q.ymin, q.xmin, q.ymax, q.xmax].some(value => value == null || value === '')) throw new Error('مختصات ناقص از مدل دریافت شد؛ صفحه را بازبینی کن.');
+          const [ymin, xmin, ymax, xmax] = [q.ymin, q.xmin, q.ymax, q.xmax].map(Number);
           const box: BoundingBoxQuestion = {
             id: `p${pageIndex}-q${q.questionNumber || startingQuestionNumber + i}-${i}`,
             pageIndex,
@@ -823,6 +749,45 @@ export async function detectQuestionsOnPageWithAI(
 
   // Never turn a failed model request into plausible-looking but unverified crops.
   return { boxes: [], usedFallback: true, errorReason };
+}
+
+export async function detectQuestionsOnPageWithAI(
+  page: RenderedPageImage, pageIndex: number, startingQuestionNumber: number, modelOverride?: AIModelPreference
+): ReturnType<typeof detectQuestionsOnPageRaw> {
+  const result = await detectQuestionsOnPageRaw(page, pageIndex, startingQuestionNumber, modelOverride);
+  if (!result.boxes.length) return result;
+  if (result.boxes.some(box => ![box.ymin, box.xmin, box.ymax, box.xmax].every(Number.isFinite) ||
+    box.ymin < 0 || box.xmin < 0 || box.ymax > 1000 || box.xmax > 1000 || box.ymax - box.ymin < 15 || box.xmax - box.xmin < 20)) {
+    return { boxes: [], usedFallback: true, errorReason: 'مختصات مدل معتبر نیست؛ کادر حدسی ساخته نشد. کادر دستی بکش یا دوباره تلاش کن.' };
+  }
+  const image = await new Promise<HTMLImageElement | null>(resolve => {
+    const img = new Image(); img.onload = () => resolve(img); img.onerror = () => resolve(null); img.src = page.dataUrl;
+  });
+  const canvas = document.createElement('canvas'); canvas.width = Math.min(1000, page.width); canvas.height = 1000;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (ctx && image) ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+  const pixels = ctx && image ? ctx.getImageData(0, 0, canvas.width, canvas.height).data : null;
+  result.boxes = await Promise.all(result.boxes.map(async box => {
+    const updated = { ...box, pageIndex, detectionSource: box.detectionSource || 'vision' as const };
+    // Refine trusted text anchors only. Pixel density cannot repair hallucinated model coordinates.
+    if (pixels && updated.detectionSource === 'text') {
+      const left = Math.max(0, Math.floor(box.xmin / 1000 * canvas.width));
+      const right = Math.min(canvas.width, Math.ceil(box.xmax / 1000 * canvas.width));
+      const ink = Array.from({ length: 1000 }, (_, y) => {
+        let dark = 0;
+        for (let x = left; x < right; x += 2) {
+          const p = (y * canvas.width + x) * 4;
+          if (pixels[p] < 210 && pixels[p + 1] < 210 && pixels[p + 2] < 210) dark++;
+        }
+        return dark / Math.max(1, (right - left) / 2);
+      });
+      updated.ymin = nearestBlankRow(ink, box.ymin, 7);
+      updated.ymax = nearestBlankRow(ink, box.ymax, 9);
+    }
+    updated.croppedDataUrl = await cropImageFromBoundingBox(page.dataUrl, updated);
+    return updated;
+  }));
+  return result;
 }
 
 /**
