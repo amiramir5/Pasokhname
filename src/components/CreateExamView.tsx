@@ -436,7 +436,7 @@ export const CreateExamView: React.FC<CreateExamViewProps> = ({
             fallbackPagesCount
           )} صفحه با خطا مواجه شد (${
             lastFallbackError || 'خطای موقت سرور'
-          }) و آن صفحه با روش جایگزین برش خورد.`,
+          }). برای این صفحات برش حدسی ساخته نشد؛ دوباره تلاش کن یا کادر دستی بکش.`,
         });
       } else {
         const modelNote = lastModelUsed

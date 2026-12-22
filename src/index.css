@@ -103,7 +103,11 @@ input:focus, textarea:focus, select:focus { background-color: var(--surface); }
 .app-sidebar { background: #FDFCFF; border-color: var(--border); padding: 32px 20px; }
 .app-sidebar nav button { border-radius: 18px; min-height: 52px; margin-bottom: 8px; }
 .app-sidebar nav button[aria-current='page'] { background: var(--lavender); color: #5843A4; box-shadow: inset 0 2px 0 var(--surface), 0 6px 16px #CBBCEC26; }
-.app-sidebar > div > button { border-radius: 18px; background: linear-gradient(130deg, #9680E5, #7562CF); box-shadow: 0 8px 18px #9C88D64D, inset 0 2px 2px #FFFFFF4D; min-height: 52px; }
+.app-sidebar > div > button { border-radius: 18px; background: var(--accent); color: var(--surface); box-shadow: 0 8px 18px #9C88D64D, inset 0 2px 2px #FFFFFF4D; min-height: 52px; }
+.app-sidebar > div > button:hover { background: #5843A4; }
+.app-sidebar > div > button svg { color: inherit; }
+.field-label select { width: 100%; padding: 12px; border: 1px solid var(--border); color: var(--text); }
+.field-label select option { background: var(--surface); color: var(--text); }
 .sidebar-note { display: grid; gap: 12px; border-radius: 24px; padding: 20px; background: linear-gradient(140deg, var(--lavender), var(--sky)); color: #594C80; }
 .sidebar-note strong { font-size: 13px; line-height: 1.8; }
 .sidebar-note p { font-size: 12px; line-height: 1.9; }

@@ -33,6 +33,10 @@ export function AIProviderSettings() {
       localStorage.setItem('pasokhbarg_ai_provider', value); setProvider(value); setMessage('');
     }} disabled={busy}><option value="gemini">Google Gemini</option><option value="groq">Groq — مدل تصویری با پلن رایگان</option><option value="custom">سرویس سفارشی — سازگار با OpenAI</option></select></label>
     {provider === 'custom' && <>
+      {!custom.useServer && <button type="button" disabled={busy} className="px-4 py-3 rounded-2xl bg-slate-100 text-slate-800" onClick={() => {
+        setCustom({ baseUrl: 'http://127.0.0.1:18900/v1', model: 'deepseek-v4.1-flash-free', apiKey: custom.apiKey, useServer: false });
+        setFailed(false); setMessage('آدرس و مدل OUR FREE MODEL آماده شد. کلید برنامه را وارد کن و تست اتصال بزن. برنامه باید روی همین دستگاه باز باشد؛ اجازهٔ شبکهٔ محلی مرورگر و CORS سرویس هم لازم است.');
+      }}>تنظیم OUR FREE MODEL روی همین دستگاه</button>}
       {custom.useServer && <p role="status" className="text-sm text-emerald-800 leading-7">اتصال خصوصی این دستگاه آماده است؛ کلید روی سرور محلی ذخیره شده و نیازی به ورود کلید نداری.</p>}
       <p className="text-sm text-slate-700 leading-7">مدل بینایی دلخواهت را برای تشخیص محدودهٔ سؤال و استخراج پاسخنامه وصل کن. برش نهایی روی دستگاه انجام می‌شود؛ تصویر و متن انتخابی مستقیماً به آدرس زیر ارسال می‌شوند. فقط آدرس سرویس مورد اعتمادت را وارد کن.</p>
       <fieldset disabled={busy} className="space-y-4">

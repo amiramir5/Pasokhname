@@ -204,13 +204,19 @@ async function extractPdfTextQuestionBoxes(
     const anchors: Anchor[] = [];
     const seenNums = new Set<number>();
 
-    for (const rawItem of textContent.items) {
+    for (const [itemIndex, rawItem] of textContent.items.entries()) {
       if (!('str' in rawItem) || !Array.isArray(rawItem.transform)) continue;
       const text = fromFarsiDigits(rawItem.str).trim();
       if (!text) continue;
 
       // تطبیق شروع شماره سوال مثل "11-" یا "۷." یا "(3)" (و پرهیز از اعداد 4 رقمی یا گزینه‌های 1) 2) 3) 4))
-      const m = text.match(/^(?:\((\d{1,3})\)|(\d{1,3})\s*[-–.])(?:\s|$)/);
+      // Some PDFs store the question number and its following dash as separate glyph runs.
+      const next = textContent.items[itemIndex + 1];
+      const splitDash = /^\d{1,3}$/.test(text) && next && 'str' in next &&
+        /^[-–]$/.test(next.str.trim()) &&
+        Math.abs(next.transform[5] - rawItem.transform[5]) < 2 &&
+        Math.abs(next.transform[4] + next.width - rawItem.transform[4]) < 5;
+      const m = (splitDash ? `${text}-` : text).match(/^(?:\((\d{1,3})\)|(\d{1,3})\s*[-–.])(?:\s|$)/);
       if (!m) continue;
       const qNum = Number(m[1] || m[2]);
       if (!Number.isInteger(qNum) || qNum < 1 || qNum > 300 || seenNums.has(qNum)) continue;
@@ -241,8 +247,14 @@ async function extractPdfTextQuestionBoxes(
     ): BoundingBoxQuestion[] => {
       const sorted = [...colAnchors].sort((a, b) => a.yNorm - b.yNorm);
       return sorted.map((anc, idx) => {
-        const nextY = idx + 1 < sorted.length ? sorted[idx + 1].yNorm - 14 : 970;
-        const ymin = Math.max(0, anc.yNorm - 22);
+        const contentBottom = Math.max(anc.yNorm + 35, ...textContent.items.flatMap(item => {
+          if (!('str' in item) || !item.str.trim()) return [];
+          const [x, y] = viewport.convertToViewportPoint(item.transform[4], item.transform[5]);
+          const xn = x / viewport.width * 1000, yn = y / viewport.height * 1000;
+          return xn >= xmin && xn <= xmax && yn >= anc.yNorm && yn < 940 ? [yn + 8] : [];
+        }));
+        const nextY = idx + 1 < sorted.length ? sorted[idx + 1].yNorm - 14 : contentBottom;
+        const ymin = Math.max(0, anc.yNorm - 18);
         const ymax = Math.min(990, Math.max(ymin + 55, nextY));
         return {
           id: `p${pageIndex}-txt-q${anc.qNum}-${idx}`,
@@ -693,6 +705,13 @@ export async function detectQuestionsOnPageWithAI(
   let errorReason: string | undefined;
 
   try {
+    // Real PDF glyph positions avoid unreliable model-generated coordinates.
+    if (page.textBoxes && page.textBoxes.length >= 2) {
+      const boxes = await Promise.all(page.textBoxes.map(async box => ({
+        ...box, croppedDataUrl: await cropImageFromBoundingBox(page.dataUrl, box),
+      })));
+      return { boxes, usedFallback: false, modelUsed: 'PDF text positions' };
+    }
     if (getAIProvider() !== 'gemini') {
       const custom = getAIProvider() === 'custom';
       const label = custom ? 'سرویس سفارشی' : 'Groq';
@@ -802,19 +821,8 @@ export async function detectQuestionsOnPageWithAI(
     console.warn('AI question detection fallback triggered:', err);
   }
 
-  // در صورت خطای شبکه یا شلوغی موقت سرور، ابتدا از لایه متنی PDF (در صورت وجود) و سپس از تشخیصگر بصری استفاده می‌شود
-  const fallbackBoxes =
-    page.textBoxes && page.textBoxes.length >= 2
-      ? page.textBoxes.map((b) => ({ ...b }))
-      : await detectQuestionBandsVisualFallback(
-          page.dataUrl,
-          pageIndex,
-          startingQuestionNumber
-        );
-  for (const box of fallbackBoxes) {
-    box.croppedDataUrl = await cropImageFromBoundingBox(page.dataUrl, box);
-  }
-  return { boxes: fallbackBoxes, usedFallback: true, errorReason };
+  // Never turn a failed model request into plausible-looking but unverified crops.
+  return { boxes: [], usedFallback: true, errorReason };
 }
 
 /**
