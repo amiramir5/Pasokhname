@@ -6,6 +6,8 @@ import {
   Settings,
   Plus,
   User,
+  KeyRound,
+  Sparkles,
 } from 'lucide-react';
 import { toFarsiDigits } from '../utils/farsi';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -44,13 +46,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'dashboard', label: 'داشبورد', icon: Home },
     { id: 'my_exams', label: 'آزمون‌های من', icon: FileText, badge: completedExamsCount },
     { id: 'analytics', label: 'تحلیل پیشرفت', icon: BarChart3 },
+    { id: 'answer_keys', label: 'بانک پاسخنامه', icon: KeyRound },
     { id: 'settings', label: 'تنظیمات', icon: Settings },
   ];
 
   return (
     <>
       {/* سایدبار تبلت ویندوزی و لپ‌تاپ (از عرض md به بالا) */}
-      <aside className="hidden md:flex flex-col w-60 lg:w-64 shrink-0 bg-white border-l border-indigo-100/80 md:sticky md:top-0 md:h-screen px-4 py-6 justify-between select-none">
+      <aside className="app-sidebar hidden md:flex flex-col w-60 lg:w-64 shrink-0 bg-white border-l border-indigo-100/80 md:sticky md:top-0 md:h-screen px-4 py-6 justify-between select-none">
         <div>
           {/* لوگو و آیکون اختصاصی پاسخبرگ */}
           <div className="flex items-center justify-between px-2 mb-6">
@@ -86,13 +89,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
             {navItems.map((item) => {
               const Icon = item.icon;
               const isActive =
-                activeTab === item.id ||
-                (item.id === 'my_exams' && activeTab === 'answer_keys');
+                activeTab === item.id;
               return (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => onSelectTab(item.id)}
+                  aria-current={isActive ? 'page' : undefined}
                   className={`w-full min-h-[44px] flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all cursor-pointer ${
                     isActive
                       ? 'bg-[#F3EEFF] text-[#6338F9] font-bold'
@@ -126,6 +129,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {/* بخش پایین سایدبار: دکمه نصب PWA + پروفایل داوطلب */}
         <div className="space-y-3 pt-4 border-t border-slate-100">
+          <div className="sidebar-note"><Sparkles size={22} /><strong>قدم‌های کوچیک، نتیجه‌های بزرگ</strong><p>قرار نیست بی‌نقص باشی؛ فقط ادامه بده.</p></div>
           <PWAInstallButton />
 
           <button

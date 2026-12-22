@@ -26,8 +26,8 @@ export default defineConfig(() => {
           short_name: 'پاسخبرگ',
           description:
             'پاسخبرگ آنلاین حرفه‌ای با برش خودکار سوالات از PDF، استخراج هوشمند کلید و تحلیل پیشرفت درسی',
-          theme_color: '#6338F9',
-          background_color: '#F6F7FB',
+          theme_color: '#EEE7FF',
+          background_color: '#EBF1F8',
           display: 'standalone',
           dir: 'rtl',
           lang: 'fa',
@@ -109,7 +109,7 @@ export default defineConfig(() => {
     ],
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(import.meta.dirname, '.'),
       },
     },
     server: {

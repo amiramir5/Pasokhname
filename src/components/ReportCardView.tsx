@@ -28,6 +28,7 @@ import {
   extractAnswerKeyWithAI,
 } from '../utils/pdfAndVision';
 import { PdfPagePicker } from './PdfPagePicker';
+import { getExamSections, getSectionRanges } from '../utils/examSections';
 
 interface ReportCardViewProps {
   exam: ExamSession;
@@ -241,6 +242,22 @@ export const ReportCardView: React.FC<ReportCardViewProps> = ({
           </div>
         )}
       </section>
+
+      {exam.sections && exam.sections.length > 1 && <section className="subject-report">
+        <div className="mb-5"><span className="eyebrow">تصویر دقیق‌تر از عملکردت</span><h2 className="text-lg font-bold mt-2">کارنامهٔ درس به درس</h2></div>
+        <div className="subject-report-grid">{getSectionRanges(getExamSections(exam)).map(section => {
+          const questions = exam.questions.filter(q => q.questionNumber >= section.start && q.questionNumber <= section.end);
+          const result = calculateExamScore(questions);
+          const keyed = questions.filter(q => q.correctOption !== null).length;
+          return <article key={section.id} className="subject-result">
+            <div className="flex items-center justify-between gap-2"><h3 className="font-bold">{section.subject}</h3><strong className="text-xl text-[#6338F9]">{formatFarsiPercent(exam.hasNegativeMarking ? result.netPercentage : result.rawPercentage)}</strong></div>
+            <p className="text-xs text-slate-600 mt-2">سؤال {toFarsiDigits(section.start)} تا {toFarsiDigits(section.end)}{section.topic ? ` · ${section.topic}` : ''}</p>
+            <div className="result-counts"><span>درست <b>{toFarsiDigits(result.correctCount)}</b></span><span>غلط <b>{toFarsiDigits(result.wrongCount)}</b></span><span>نزده / بی‌کلید <b>{toFarsiDigits(result.unansweredCount)}</b></span></div>
+            <p className="text-xs text-slate-600">زمان: {formatFarsiTimer(questions.reduce((n, q) => n + q.timeSpentSeconds, 0))} · پیشنهادی: {toFarsiDigits(section.durationMinutes)} دقیقه</p>
+            {keyed < section.questionCount && <p className="text-xs text-amber-800 mt-2">کلید ناقص: {toFarsiDigits(keyed)} از {toFarsiDigits(section.questionCount)}؛ درصد موقت است.</p>}
+          </article>;
+        })}</div>
+      </section>}
 
       {/* پنل ورود یا استخراج کلید پاسخنامه در صورت نیاز به تصحیح یا ویرایش */}
       {showKeyEditor && (

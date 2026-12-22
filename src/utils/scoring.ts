@@ -1,4 +1,15 @@
 import { ExamScoreSummary, ExamSession, QuestionItemData } from '../types/exam';
+import { getExamSections, getSectionRanges } from './examSections';
+
+export function getSubjectResults(exam: ExamSession) {
+  if (!exam.sections?.length) return [{ subject: (exam.subject || exam.title || 'عمومی').trim(), score: exam.scoreSummary || calculateExamScore(exam.questions) }];
+  const grouped = new Map<string, QuestionItemData[]>();
+  for (const section of getSectionRanges(getExamSections(exam))) {
+    const subject = section.subject.trim();
+    grouped.set(subject, [...(grouped.get(subject) || []), ...exam.questions.filter(q => q.questionNumber >= section.start && q.questionNumber <= section.end)]);
+  }
+  return [...grouped].map(([subject, questions]) => ({ subject, score: calculateExamScore(questions) }));
+}
 
 /**
  * محاسبه دقیق کارنامه آزمون شامل:
@@ -101,10 +112,11 @@ export function computeSubjectProgress(exams: ExamSession[]): SubjectProgressSta
   const bySubject = new Map<string, ExamSession[]>();
 
   for (const exam of completedExams) {
-    const subj = (exam.subject || exam.title || 'عمومی').trim();
-    const list = bySubject.get(subj) ?? [];
-    list.push(exam);
-    bySubject.set(subj, list);
+    for (const result of getSubjectResults(exam)) {
+      const list = bySubject.get(result.subject) ?? [];
+      list.push({ ...exam, subject: result.subject, scoreSummary: result.score });
+      bySubject.set(result.subject, list);
+    }
   }
 
   const stats: SubjectProgressStat[] = [];
@@ -117,7 +129,7 @@ export function computeSubjectProgress(exams: ExamSession[]): SubjectProgressSta
         examId: ex.id,
         title: ex.title,
         dateLabel,
-        netPercentage: ex.scoreSummary!.netPercentage,
+        netPercentage: ex.hasNegativeMarking ? ex.scoreSummary!.netPercentage : ex.scoreSummary!.rawPercentage,
         rawPercentage: ex.scoreSummary!.rawPercentage,
       };
     });

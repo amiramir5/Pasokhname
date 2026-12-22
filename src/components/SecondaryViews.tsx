@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { AIProviderSettings } from './AIProviderSettings';
 import {
   FileText,
   BarChart3,
@@ -747,6 +748,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </div>
 
       {/* کارت تنظیمات کلید API و مدل هوش مصنوعی */}
+      <AIProviderSettings />
       <div className="bg-white rounded-2xl border border-indigo-100/80 p-6 space-y-4">
         <div className="flex items-center justify-between flex-wrap gap-2 border-b border-slate-100 pb-3">
           <div className="flex items-center gap-2">

@@ -6,6 +6,7 @@ import {
   OptionChoice,
   DifficultyLevel,
   QuestionItemData,
+  ExamSection,
 } from './types/exam';
 import { calculateExamScore } from './utils/scoring';
 import { getExamGroupId, getNextAttemptNumber, getAttemptSummary } from './utils/examAttempts';
@@ -40,7 +41,7 @@ const STORAGE_KEYS = {
 const DEFAULT_SETTINGS: AppSettings = {
   studentName: 'حساب کاربری',
   targetField: 'داوطلب کنکور',
-  fontStyle: 'lalezar_headings',
+  fontStyle: 'vazirmatn',
   optionLabelStyle: 'numeric',
   defaultNegativeMarking: true,
   defaultShowScoreImmediately: true,
@@ -112,7 +113,7 @@ export default function App() {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       safeSaveExamsToStorage(exams);
-    }, 1200);
+    }, 500);
     return () => window.clearTimeout(timer);
   }, [exams]);
 
@@ -201,6 +202,7 @@ export default function App() {
   const handleCreateExam = (config: {
     title: string;
     subject: string;
+    sections?: ExamSection[];
     topic: string;
     questionCount: number;
     durationMinutes: number;
@@ -236,6 +238,7 @@ export default function App() {
       attemptNumber: 1,
       title: config.title,
       subject: config.subject,
+      sections: config.sections,
       topic: config.topic,
       questionCount: config.questionCount,
       durationMinutes: config.durationMinutes,
@@ -421,7 +424,7 @@ export default function App() {
   return (
     <div
       dir="rtl"
-      className={`min-h-screen bg-[#F6F7FB] flex flex-col md:flex-row ${
+      className={`app-shell min-h-screen flex flex-col md:flex-row ${
         settings.fontStyle === 'kalameh_bold' ? 'font-semibold' : ''
       }`}
     >

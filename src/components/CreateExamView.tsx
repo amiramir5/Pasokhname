@@ -20,6 +20,7 @@ import {
   OptionChoice,
   BoundingBoxQuestion,
   SavedAnswerKeyTemplate,
+  ExamSection,
 } from '../types/exam';
 import {
   toFarsiDigits,
@@ -43,6 +44,10 @@ import {
 } from '../utils/pdfAndVision';
 import { PdfPagePicker } from './PdfPagePicker';
 import { estimateDifficultyScore, levelFromScore } from '../utils/examDifficulty';
+import { ExamSectionsEditor, newSection, SUBJECTS } from './ExamSectionsEditor';
+import { AIProviderSettings } from './AIProviderSettings';
+import { getAIProvider } from '../utils/groq';
+import { validateSections } from '../utils/examSections';
 
 interface CreateExamViewProps {
   initialFocusMode?: 'form' | 'ai_key' | 'ai_slicer';
@@ -54,6 +59,7 @@ interface CreateExamViewProps {
   onCreateExam: (config: {
     title: string;
     subject: string;
+    sections?: ExamSection[];
     topic: string;
     questionCount: number;
     durationMinutes: number;
@@ -69,19 +75,6 @@ interface CreateExamViewProps {
   onCancel: () => void;
 }
 
-const PRESET_SUBJECTS = [
-  'زیست‌شناسی',
-  'ریاضیات',
-  'فیزیک',
-  'شیمی',
-  ' زمین‌شناسی',
-  'ادبیات فارسی',
-  'عربی',
-  'دینی و اندیشه',
-  'زبان انگلیسی',
-  'سایر دروس',
-];
-
 export const CreateExamView: React.FC<CreateExamViewProps> = ({
   initialFocusMode = 'form',
   optionLabelStyle,
@@ -94,10 +87,9 @@ export const CreateExamView: React.FC<CreateExamViewProps> = ({
 }) => {
   // فرم مشخصات آزمون
   const [title, setTitle] = useState<string>('');
-  const [subject, setSubject] = useState<string>('زیست‌شناسی');
-  const [topic, setTopic] = useState<string>('');
-  const [questionCountStr, setQuestionCountStr] = useState<string>('۲۰');
-  const [durationStr, setDurationStr] = useState<string>('۲۰');
+  const [sections, setSections] = useState<ExamSection[]>(() => [newSection()]);
+  const subject = sections.map(s => s.subject.trim()).join(' + ');
+  const topic = sections.map(s => s.topic.trim()).filter(Boolean).join(' / ');
   const [difficulty, setDifficulty] = useState<DifficultyLevel>('متوسط');
   const [isAutoDifficulty, setIsAutoDifficulty] = useState<boolean>(true);
   const [hasNegativeMarking, setHasNegativeMarking] = useState<boolean>(defaultNegativeMarking);
@@ -194,8 +186,13 @@ export const CreateExamView: React.FC<CreateExamViewProps> = ({
   const keyImageInputRef = useRef<HTMLInputElement>(null);
   const slicerFileInputRef = useRef<HTMLInputElement>(null);
 
-  const questionCount = Math.max(1, Math.min(200, parseFarsiInt(questionCountStr, 20)));
-  const durationMinutes = Math.max(1, Math.min(360, parseFarsiInt(durationStr, 20)));
+  const questionCount = sections.reduce((n, s) => n + s.questionCount, 0);
+  const durationMinutes = sections.reduce((n, s) => n + s.durationMinutes, 0);
+  // Never redistribute a multi-subject paper silently when importing keys or images.
+  const setQuestionCountStr = (value: string) => {
+    const count = parseFarsiInt(value, 20);
+    setSections(previous => previous.length === 1 ? [{ ...previous[0], questionCount: Math.min(200, Math.max(1, count)) }] : previous);
+  };
 
   // سطح سختی خودکار: امتیاز خام از مشخصات فعلی فرم ساخته می‌شود و بعد از ساخت آزمون
   // نسبت به سابقه‌ی آزمون‌های قبلی نهایی/بازمحاسبه می‌شود.
@@ -225,7 +222,7 @@ export const CreateExamView: React.FC<CreateExamViewProps> = ({
     }
     setAnswerKey((prev) => ({ ...prev, ...result.answers }));
     setExplanations((prev) => ({ ...prev, ...result.explanations }));
-    if (count > questionCount) {
+    if (count > questionCount && sections.length === 1) {
       setQuestionCountStr(toFarsiDigits(count));
     }
     setShowManualKeyGrid(true);
@@ -596,10 +593,7 @@ export const CreateExamView: React.FC<CreateExamViewProps> = ({
     setIsSlicingQuestions(true);
     if (!title.trim()) {
       setTitle('آزمون زیست‌شناسی دوازدهم');
-      setSubject('زیست‌شناسی');
-      setTopic('فصل ۱: مولکول‌های اطلاعاتی و تنظیم عصبی');
-      setQuestionCountStr(toFarsiDigits(5));
-      setDurationStr(toFarsiDigits(10));
+      if (sections.length === 1) setSections([{ ...newSection('زیست‌شناسی', 5, 10), topic: 'فصل ۱: مولکول‌های اطلاعاتی و تنظیم عصبی' }]);
     }
     setAnswerKey((prev) => ({
       ...prev,
@@ -710,6 +704,7 @@ export const CreateExamView: React.FC<CreateExamViewProps> = ({
       title: title.trim() || `کلید ${subject} (${toFarsiDigits(questionCount)} سوالی)`,
       subject,
       questionCount,
+      sections,
       answers: answerKey,
       explanations,
     });
@@ -721,6 +716,11 @@ export const CreateExamView: React.FC<CreateExamViewProps> = ({
 
   const handleSubmitCreateExam = (e: React.FormEvent) => {
     e.preventDefault();
+    const sectionError = validateSections(sections);
+    if (sectionError) { setFormError(sectionError); return; }
+    if (sections.some(s => !SUBJECTS.includes(s.subject)) || new Set(sections.map(s => s.subject)).size !== sections.length) {
+      setFormError('فقط درس‌های تجربی را، هر درس یک بار، انتخاب کن.'); return;
+    }
     const finalTitle = title.trim();
     if (!finalTitle) {
       setFormError('لطفاً عنوان آزمون را وارد کنید (مثلاً: آزمون زیست‌شناسی دوازدهم).');
@@ -737,7 +737,8 @@ export const CreateExamView: React.FC<CreateExamViewProps> = ({
 
     onCreateExam({
       title: finalTitle,
-      subject: subject.trim() || 'عمومی',
+      subject,
+      sections: sections.map(s => ({ ...s, subject: s.subject.trim(), topic: s.topic.trim() })),
       topic: topic.trim(),
       questionCount,
       durationMinutes,
@@ -755,7 +756,8 @@ export const CreateExamView: React.FC<CreateExamViewProps> = ({
   const enteredKeysCount = Object.keys(answerKey).length;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 create-exam-page">
+      <div className="page-intro"><span className="eyebrow">یک قدم نزدیک‌تر</span><h1>آزمون تو، با ترکیب تو</h1><p>درس‌ها را انتخاب کن، پاسخنامه را بچین و با خیال راحت شروع کن.</p></div>
       {/* نوار بازگشت */}
       <div className="flex items-center justify-between">
         <button
@@ -776,7 +778,7 @@ export const CreateExamView: React.FC<CreateExamViewProps> = ({
           className="lg:col-span-5 bg-white rounded-2xl border border-indigo-100/80 p-6 space-y-5"
         >
           <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-            <h1 className="text-lg font-bold text-slate-900">ایجاد آزمون جدید</h1>
+            <h2 className="text-lg font-bold text-slate-900">آزمون جدید</h2>
             <span className="text-xs text-slate-400 tabular-farsi">
               تنظیمات پاسخبرگ
             </span>
@@ -807,71 +809,7 @@ export const CreateExamView: React.FC<CreateExamViewProps> = ({
             />
           </div>
 
-          {/* انتخاب درس (برای نمودار پیشرفت هر درس) و مبحث/فصل */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div className="space-y-1.5">
-              <label htmlFor="exam-subject" className="block text-xs font-semibold text-slate-700">
-                نام درس (جهت نمودار پیشرفت)
-              </label>
-              <select
-                id="exam-subject"
-                value={subject}
-                onChange={(e) => setSubject(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white focus:border-[#6338F9] focus:outline-none text-sm text-slate-900"
-              >
-                {PRESET_SUBJECTS.map((subj) => (
-                  <option key={subj} value={subj}>
-                    {subj}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="space-y-1.5">
-              <label htmlFor="exam-topic" className="block text-xs font-semibold text-slate-700">
-                مبحث / فصل
-              </label>
-              <input
-                id="exam-topic"
-                type="text"
-                value={topic}
-                onChange={(e) => setTopic(e.target.value)}
-                placeholder="گفتار ۱: تنظیم عصبی"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white focus:border-[#6338F9] focus:outline-none text-sm text-slate-900"
-              />
-            </div>
-          </div>
-
-          {/* تعداد سوال و زمان (با نمایش اعداد فارسی) */}
-          <div className="grid grid-cols-2 gap-3.5">
-            <div className="space-y-1.5">
-              <label htmlFor="exam-qcount" className="block text-xs font-semibold text-slate-700">
-                تعداد سوال
-              </label>
-              <input
-                id="exam-qcount"
-                type="text"
-                inputMode="numeric"
-                value={toFarsiDigits(questionCountStr)}
-                onChange={(e) => setQuestionCountStr(toFarsiDigits(e.target.value))}
-                className="w-full px-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white focus:border-[#6338F9] focus:outline-none text-sm font-bold text-center text-slate-900 tabular-farsi"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label htmlFor="exam-duration" className="block text-xs font-semibold text-slate-700">
-                زمان (دقیقه)
-              </label>
-              <input
-                id="exam-duration"
-                type="text"
-                inputMode="numeric"
-                value={toFarsiDigits(durationStr)}
-                onChange={(e) => setDurationStr(toFarsiDigits(e.target.value))}
-                className="w-full px-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white focus:border-[#6338F9] focus:outline-none text-sm font-bold text-center text-slate-900 tabular-farsi"
-              />
-            </div>
-          </div>
+          <ExamSectionsEditor sections={sections} onChange={next => { setSections(next); setFormError(null); }} />
 
           {/* سطح سختی */}
           <div className="space-y-2">
@@ -1036,7 +974,8 @@ export const CreateExamView: React.FC<CreateExamViewProps> = ({
             </div>
           </div>
 
-          {!hasAnyAIKey && (
+          <AIProviderSettings />
+          {!hasAnyAIKey && getAIProvider() !== 'groq' && (
             <div className="p-3.5 rounded-xl bg-amber-50/90 border border-amber-200 space-y-2.5">
               <div className="flex items-start gap-2 text-xs text-amber-900">
                 <KeyRound className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
@@ -1320,6 +1259,7 @@ export const CreateExamView: React.FC<CreateExamViewProps> = ({
                           setAnswerKey(found.answers);
                           setExplanations(found.explanations || {});
                           setQuestionCountStr(toFarsiDigits(found.questionCount));
+                          setSections(found.sections?.length ? found.sections.map(s => ({ ...s, id: crypto.randomUUID() })) : [newSection(found.subject, found.questionCount)]);
                           setShowManualKeyGrid(true);
                         }
                       }}

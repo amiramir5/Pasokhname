@@ -5,6 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
+import { requestGroq, GroqTask } from './src/utils/groq';
 
 dotenv.config();
 
@@ -278,10 +279,26 @@ async function runDetectQuestionsWithModel(
 
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
 
   // Allow large payloads for PDF page images and high-res exam scans
   app.use(express.json({ limit: '50mb' }));
+  app.post('/api/ai/groq', async (req, res) => {
+    // A local proxy must not become a cross-origin relay for the server's API key.
+    const origin = req.get('origin');
+    if (origin && origin !== `${req.protocol}://${req.get('host')}`) {
+      res.status(403).json({ error: 'درخواست از مبدأ مجاز نیست.' });
+      return;
+    }
+    const task = req.body?.task as GroqTask;
+    if (!['test', 'detect', 'answers'].includes(task) || !req.body?.payload || typeof req.body.payload !== 'object') {
+      res.status(400).json({ error: 'درخواست Groq معتبر نیست.' });
+      return;
+    }
+    const key = req.get('x-groq-api-key') || process.env.GROQ_API_KEY || '';
+    try { res.json(await requestGroq(key, task, req.body.payload)); }
+    catch (error) { res.status(502).json({ error: error instanceof Error ? error.message : 'خطای Groq' }); }
+  });
 
   // 0. Endpoint: Check server AI key status
   app.get('/api/ai/status', (_req, res) => {

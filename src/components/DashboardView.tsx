@@ -21,6 +21,7 @@ import {
 import { computeSubjectProgress } from '../utils/scoring';
 import { getAttemptSummary } from '../utils/examAttempts';
 import { SubjectTrendChart } from './SubjectTrendChart';
+import { examIncludesSubject } from '../utils/examSections';
 
 interface DashboardViewProps {
   exams: ExamSession[];
@@ -49,34 +50,36 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     .filter((ex) =>
       selectedSubjectFilter === 'ALL'
         ? true
-        : (ex.subject || ex.title || 'عمومی').trim() === selectedSubjectFilter
+        : examIncludesSubject(ex, selectedSubjectFilter)
     )
     .slice()
     .reverse();
 
   return (
-    <div className="space-y-6 pb-20 md:pb-6">
+    <div className="dashboard-page space-y-6 pb-20 md:pb-6">
+      <div className="dashboard-topline"><div><span className="eyebrow">فضای کوچکِ پیشرفت‌های بزرگ</span><h2>خانهٔ یادگیری تو</h2></div><span className="today-label">{new Date().toLocaleDateString('fa-IR', { weekday: 'long', day: 'numeric', month: 'long' })}</span></div>
       {/* ۱. بنر خوش‌آمدگویی منطبق با تصویر مرجع */}
-      <section className="relative overflow-hidden rounded-2xl bg-gradient-to-l from-[#F6F3FF] via-[#F2EDFF] to-[#E9E1FF] border border-[#E4DCFF] px-5 py-6 md:px-10 md:py-7 flex flex-col sm:flex-row items-center justify-between gap-5">
+      <section className="dream-hero">
         <div className="space-y-2 text-right z-10 max-w-xl">
-          <h1 className="text-2xl md:text-3xl font-display-farsi text-slate-900 flex items-center gap-2.5">
-            <span>به پاسخبرگ خوش آمدید</span>
-            <span role="img" aria-label="خوش آمدید">
-              👋
-            </span>
+          <span className="hero-pill"><span />هر بار، کمی بهتر از قبل</span>
+          <h1 className="hero-title">
+            امروز، نوبتِ<br /><span>درخشیدن توئه.</span>
           </h1>
           <p className="text-xs sm:text-sm md:text-base text-slate-600 leading-relaxed">
-            آزمون بسازید، پاسخ دهید و عملکرد خود را تحلیل کنید.
+            یک درس، چند درس یا یک آزمون جامع؛<br />با ریتم خودت تمرین کن، پیشرفتت را ببین.
           </p>
+          <button className="soft-primary mt-4" type="button" onClick={onStartNewExam}><Plus size={20} />بیا آزمون بسازیم<ChevronLeft size={18} /></button>
         </div>
 
         {/* تصویر گرافیکی تخته شاسی، پاسخبرگ و کرنومتر */}
-        <div className="relative shrink-0 w-44 h-32 md:w-52 md:h-36 select-none" aria-hidden="true">
-          <svg viewBox="0 0 240 165" className="w-full h-full drop-shadow-xs">
+        <div className="dream-art" aria-hidden="true">
+          <div className="clay-orb orb-lavender" /><div className="clay-orb orb-blue" /><div className="clay-ring" /><div className="clay-spark">✦</div>
+          <div className="floating-label label-bio"><BookOpen size={18} />زیست‌شناسی</div><div className="floating-label label-physics"><Award size={18} />فیزیک</div>
+          <svg viewBox="0 0 240 165" className="hero-board">
             <defs>
               <linearGradient id="boardGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stopColor="#7C5DFA" />
-                <stop offset="100%" stopColor="#582BE8" />
+                <stop offset="0%" stopColor="#BCA8F3" />
+                <stop offset="100%" stopColor="#8C74CB" />
               </linearGradient>
               <linearGradient id="paperGrad" x1="0%" y1="0%" x2="0%" y2="100%">
                 <stop offset="0%" stopColor="#FFFFFF" />
@@ -122,18 +125,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </section>
 
+      <section className="overview-stats" aria-label="خلاصهٔ عملکرد">
+        <div><span className="stat-icon lavender"><BookOpen size={21} /></span><div><strong>{toFarsiDigits(completedExams.length)}</strong><span>آزمون کامل‌شده</span></div></div>
+        <div><span className="stat-icon sky"><Clock size={21} /></span><div><strong>{toFarsiDigits(Math.floor(exams.reduce((n, e) => n + e.elapsedSeconds, 0) / 60))}<small> دقیقه</small></strong><span>زمان تمرین تو</span></div></div>
+        <div><span className="stat-icon peach"><TrendingUp size={21} /></span><div><strong>{toFarsiDigits(subjectStats.length)}</strong><span>درس در مسیر پیشرفت</span></div></div>
+      </section>
+
       {/* ۲. سه کارت عملیاتی اصلی منطبق با تصویر مرجع (سازگار با موبایل، تبلت و لپ‌تاپ) */}
-      <section className="grid grid-cols-1 sm:grid-cols-3 gap-4 md:gap-5">
+      <section className="quick-actions grid grid-cols-1 sm:grid-cols-3 gap-4 md:gap-5">
         <div className="bg-white rounded-2xl border border-indigo-100/80 p-5 md:p-6 flex flex-col items-center text-center justify-between hover:border-[#6338F9]/40 transition-all">
           <div className="flex flex-col items-center">
             <div className="w-12 h-12 rounded-2xl bg-[#6338F9] text-white flex items-center justify-center shadow-sm shadow-[#6338F9]/25 mb-3.5">
               <Plus className="w-6 h-6 stroke-[2.5]" />
             </div>
             <h2 className="text-sm md:text-base font-bold text-slate-900 mb-1.5">
-              ساخت آزمون جدید
+              هر ترکیبی، یک آزمون
             </h2>
             <p className="text-xs text-slate-500 leading-relaxed mb-4 max-w-xs">
-              آزمون با زمان، تعداد سوال و موضوع دلخواه خود را بسازید.
+              زیست و فیزیک با هم؟ یا یک جامع کامل؟ درس‌های آزمونت را خودت بچین.
             </p>
           </div>
           <button

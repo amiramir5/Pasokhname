@@ -11,6 +11,15 @@ export type QuestionMarker = 'none' | 'circle' | 'minus' | 'cross';
 
 export type DifficultyLevel = 'آسان' | 'متوسط' | 'سخت';
 
+export interface ExamSection {
+  booklet?: number;
+  id: string;
+  subject: string;
+  topic: string;
+  questionCount: number;
+  durationMinutes: number;
+}
+
 export interface QuestionItemData {
   questionNumber: number;
   selectedOption: OptionChoice | null;
@@ -54,6 +63,8 @@ export interface ExamSession {
   topic: string;
   questionCount: number;
   durationMinutes: number;
+  /** Optional for compatibility with previously saved single-subject exams. */
+  sections?: ExamSection[];
   difficulty: DifficultyLevel;
   /** امتیاز خام سختی (۰ تا ۱۰۰) که مبنای سطح‌بندی خودکار است */
   difficultyScore?: number;
@@ -73,6 +84,7 @@ export interface SavedAnswerKeyTemplate {
   id: string;
   title: string;
   subject: string;
+  sections?: ExamSection[];
   questionCount: number;
   createdAt: string;
   answers: Record<number, OptionChoice>;

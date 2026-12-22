@@ -26,6 +26,8 @@ import {
   getOptionLabel,
 } from '../utils/farsi';
 import { saveSingleQuestionImageToIDB } from '../utils/imageStorage';
+import { getExamSections, getSectionRanges } from '../utils/examSections';
+import { getBooklets } from '../utils/experimentalExam';
 
 interface ActiveExamViewProps {
   exam: ExamSession;
@@ -48,6 +50,18 @@ export const ActiveExamView: React.FC<ActiveExamViewProps> = ({
   const [sheetViewMode, setSheetViewMode] = useState<'rows' | 'bubbles'>('rows');
   const [mobilePane, setMobilePane] = useState<'question' | 'sheet'>('question');
   const [imageZoom, setImageZoom] = useState<number>(100);
+  const [showFinishConfirmation, setShowFinishConfirmation] = useState(false);
+  const finishDialogRef = useRef<HTMLDialogElement>(null);
+  const sectionRanges = getSectionRanges(getExamSections(exam));
+  const booklets = getBooklets(exam);
+  const activeBooklet = booklets.find(b => exam.elapsedSeconds < b.endsAt) || booklets.at(-1);
+  const firstAllowedIndex = activeBooklet ? activeBooklet.start - 1 : 0;
+  const lastAllowedIndex = activeBooklet ? activeBooklet.end - 1 : exam.questions.length - 1;
+  const canEditQuestion = (index: number) => index >= firstAllowedIndex && index <= lastAllowedIndex;
+  const currentSection = sectionRanges.find(s => {
+    const number = exam.questions[currentIndex]?.questionNumber;
+    return number >= s.start && number <= s.end;
+  });
   const singleQuestionImageRef = useRef<HTMLInputElement>(null);
 
   const examRef = useRef<ExamSession>(exam);
@@ -58,35 +72,49 @@ export const ActiveExamView: React.FC<ActiveExamViewProps> = ({
     return null;
   }
   const totalSecondsAllowed = exam.durationMinutes * 60;
-  const remainingSeconds = Math.max(0, totalSecondsAllowed - exam.elapsedSeconds);
+  const remainingSeconds = Math.max(0, (activeBooklet?.endsAt ?? totalSecondsAllowed) - exam.elapsedSeconds);
+
+  useEffect(() => {
+    setCurrentIndex(index => Math.max(firstAllowedIndex, Math.min(lastAllowedIndex, index)));
+  }, [firstAllowedIndex, lastAllowedIndex]);
 
   // تایمر ثانیه‌شمار آزمون و زمان‌سنج اختصاصی هر سوال
   useEffect(() => {
-    if (isPaused || exam.status === 'completed') return;
+    if (isPaused || exam.status === 'completed' || showFinishConfirmation) return;
 
     const timer = window.setInterval(() => {
       const latest = examRef.current;
-      const nextElapsed = latest.elapsedSeconds + 1;
+      const nextElapsed = Math.min(latest.elapsedSeconds + 1, totalSecondsAllowed);
       const updatedQuestions = latest.questions.map((q, idx) =>
         idx === currentIndex
           ? { ...q, timeSpentSeconds: q.timeSpentSeconds + 1 }
           : q
       );
 
-      onUpdateExam({
+      const updated = {
         ...latest,
         elapsedSeconds: nextElapsed,
         questions: updatedQuestions,
-      });
+      };
+      if (nextElapsed >= totalSecondsAllowed) {
+        window.clearInterval(timer);
+        onFinishExam(updated);
+      } else onUpdateExam(updated);
     }, 1000);
 
     return () => window.clearInterval(timer);
-  }, [isPaused, currentIndex, exam.status, onUpdateExam]);
+  }, [isPaused, currentIndex, exam.status, onUpdateExam, onFinishExam, totalSecondsAllowed, showFinishConfirmation]);
+
+  useEffect(() => {
+    if (showFinishConfirmation) finishDialogRef.current?.showModal();
+    else finishDialogRef.current?.close();
+  }, [showFinishConfirmation]);
 
   // انتخاب یا پاک کردن گزینه یک سوال
   const handleSelectOption = useCallback(
     (qIndex: number, option: OptionChoice) => {
       const latest = examRef.current;
+      if (!canEditQuestion(qIndex) || isPaused) return;
       const updatedQuestions = latest.questions.map((q, idx) => {
         if (idx !== qIndex) return q;
         return {
@@ -99,13 +127,14 @@ export const ActiveExamView: React.FC<ActiveExamViewProps> = ({
         questions: updatedQuestions,
       });
     },
-    [onUpdateExam]
+    [onUpdateExam, firstAllowedIndex, lastAllowedIndex, isPaused]
   );
 
   // تغییر نشانگر مدیریت آزمون (○ زمان‌دار/سخت زرد، − شک‌دار آبی، × نخونده/حذفی قرمز)
   const handleToggleMarker = useCallback(
     (qIndex: number, marker: QuestionMarker) => {
       const latest = examRef.current;
+      if (!canEditQuestion(qIndex) || isPaused) return;
       const updatedQuestions = latest.questions.map((q, idx) => {
         if (idx !== qIndex) return q;
         return {
@@ -118,12 +147,13 @@ export const ActiveExamView: React.FC<ActiveExamViewProps> = ({
         questions: updatedQuestions,
       });
     },
-    [onUpdateExam]
+    [onUpdateExam, firstAllowedIndex, lastAllowedIndex, isPaused]
   );
 
   // میانبرهای کیبورد برای لپ‌تاپ و تبلت ویندوزی
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (showFinishConfirmation) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -148,10 +178,10 @@ export const ActiveExamView: React.FC<ActiveExamViewProps> = ({
         handleSelectOption(currentIndex, 4);
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
-        setCurrentIndex((i) => Math.max(0, i - 1));
+        setCurrentIndex((i) => Math.max(firstAllowedIndex, i - 1));
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
-        setCurrentIndex((i) => Math.min(examRef.current.questions.length - 1, i + 1));
+        setCurrentIndex((i) => Math.min(lastAllowedIndex, i + 1));
       } else if (e.key.toLowerCase() === 'o' || e.key === 'خ') {
         e.preventDefault();
         handleToggleMarker(currentIndex, 'circle');
@@ -166,9 +196,10 @@ export const ActiveExamView: React.FC<ActiveExamViewProps> = ({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [currentIndex, handleSelectOption, handleToggleMarker]);
+   }, [currentIndex, handleSelectOption, handleToggleMarker, showFinishConfirmation, firstAllowedIndex, lastAllowedIndex]);
 
   const handleToggleBookmark = (qIndex: number) => {
+    if (!canEditQuestion(qIndex) || isPaused) return;
     const updatedQuestions = exam.questions.map((q, idx) =>
       idx === qIndex ? { ...q, bookmarked: !q.bookmarked } : q
     );
@@ -179,6 +210,7 @@ export const ActiveExamView: React.FC<ActiveExamViewProps> = ({
   };
 
   const handleUpdateNote = (qIndex: number, noteText: string) => {
+    if (!canEditQuestion(qIndex) || isPaused) return;
     const updatedQuestions = exam.questions.map((q, idx) =>
       idx === qIndex ? { ...q, note: noteText } : q
     );
@@ -247,6 +279,7 @@ export const ActiveExamView: React.FC<ActiveExamViewProps> = ({
 
   const filteredQuestionsWithIndex = exam.questions
     .map((q, idx) => ({ q, idx }))
+    .filter(({ idx }) => canEditQuestion(idx))
     .filter(({ q }) => {
       if (sheetFilter === 'all') return true;
       if (sheetFilter === 'unanswered') return q.selectedOption === null;
@@ -254,7 +287,7 @@ export const ActiveExamView: React.FC<ActiveExamViewProps> = ({
     });
 
   return (
-    <div className="min-h-screen bg-[#F6F7FB] flex flex-col">
+    <div className="active-exam-page min-h-screen flex flex-col">
       {/* ۱. هدر بالای صفحه آزمون دقیقاً منطبق با تصویر مرجع ۱ */}
       <header className="bg-white border-b border-indigo-100/80 px-4 md:px-8 py-3 flex items-center justify-between gap-3 sticky top-0 z-30">
         <button
@@ -285,6 +318,7 @@ export const ActiveExamView: React.FC<ActiveExamViewProps> = ({
           <button
             type="button"
             onClick={() => setIsPaused((p) => !p)}
+            aria-label={isPaused ? 'ادامه زمان' : 'توقف زمان'}
             className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
           >
             {isPaused ? (
@@ -309,7 +343,7 @@ export const ActiveExamView: React.FC<ActiveExamViewProps> = ({
 
           <button
             type="button"
-            onClick={() => onFinishExam(exam)}
+            onClick={() => setShowFinishConfirmation(true)}
             className="min-h-[38px] px-3.5 md:px-4 py-1.5 rounded-xl border border-rose-300 bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer"
           >
             <LogOut className="w-4 h-4" />
@@ -320,6 +354,17 @@ export const ActiveExamView: React.FC<ActiveExamViewProps> = ({
 
       {/* ۲. نوار ۴ ستونه وضعیت زمان و پاسخگویی منطبق با تصویر مرجع ۱ */}
       <div className="max-w-[1400px] w-full mx-auto px-3 md:px-6 pt-3 md:pt-5">
+        {activeBooklet && <div className="booklet-status" role="status"><strong>دفترچهٔ {toFarsiDigits(activeBooklet.number)} · {activeBooklet.subjects.join(' + ')}</strong><span>زمان مشترک این دفترچه: {formatFarsiTimer(remainingSeconds)} · پایان زمان = ورود خودکار به دفترچهٔ بعد؛ بدون بازگشت</span></div>}
+        <nav className="exam-section-tabs" aria-label="درس‌های آزمون">
+          {sectionRanges.map(s => {
+            const questions = exam.questions.filter(q => q.questionNumber >= s.start && q.questionNumber <= s.end);
+            const spent = questions.reduce((n, q) => n + q.timeSpentSeconds, 0);
+            return <button key={s.id} type="button" disabled={Boolean(activeBooklet && s.booklet !== activeBooklet.number)} aria-current={currentSection?.id === s.id ? 'true' : undefined} onClick={() => { setCurrentIndex(s.start - 1); setMobilePane('question'); }}>
+              <strong>{s.subject}</strong><span>سؤال {toFarsiDigits(s.start)}–{toFarsiDigits(s.end)} · {toFarsiDigits(questions.filter(q => q.selectedOption !== null).length)}/{toFarsiDigits(s.questionCount)} پاسخ</span>
+              <small>زمان صرف‌شده {formatFarsiTimer(spent)} / پیشنهادی {toFarsiDigits(s.durationMinutes)} دقیقه</small>
+            </button>;
+          })}
+        </nav>
         <div className="bg-white rounded-2xl border border-indigo-100/80 px-3 py-3 md:px-4 md:py-4 grid grid-cols-2 md:grid-cols-4 divide-y md:divide-y-0 md:divide-x md:divide-x-reverse divide-slate-100 shadow-2xs">
           <div className="flex items-center justify-center gap-2.5 py-1.5 md:py-0">
             <div className="w-9 h-9 md:w-10 md:h-10 rounded-full bg-[#F3EEFF] text-[#6338F9] flex items-center justify-center shrink-0">
@@ -402,6 +447,7 @@ export const ActiveExamView: React.FC<ActiveExamViewProps> = ({
                 <span className="px-3.5 py-1.5 rounded-xl bg-slate-100 text-slate-800 text-xs font-bold tabular-farsi">
                   سوال {toFarsiDigits(currentQuestion.questionNumber)} از{' '}
                   {toFarsiDigits(exam.questionCount)}
+                  {currentSection && <span className="ms-2">· {currentSection.subject}</span>}
                 </span>
 
                 <button
@@ -605,7 +651,7 @@ export const ActiveExamView: React.FC<ActiveExamViewProps> = ({
                 type="button"
                 disabled={currentIndex >= exam.questions.length - 1}
                 onClick={() =>
-                  setCurrentIndex((i) => Math.min(exam.questions.length - 1, i + 1))
+                  setCurrentIndex((i) => Math.min(lastAllowedIndex, i + 1))
                 }
                 className="min-h-[44px] px-5 py-2.5 rounded-xl border border-indigo-200 bg-[#F9F7FF] hover:bg-[#6338F9] text-[#6338F9] hover:text-white disabled:opacity-40 text-xs font-bold flex items-center gap-2 transition-all cursor-pointer"
               >
@@ -626,7 +672,7 @@ export const ActiveExamView: React.FC<ActiveExamViewProps> = ({
               <button
                 type="button"
                 disabled={currentIndex <= 0}
-                onClick={() => setCurrentIndex((i) => Math.max(0, i - 1))}
+                onClick={() => setCurrentIndex((i) => Math.max(firstAllowedIndex, i - 1))}
                 className="min-h-[44px] px-5 py-2.5 rounded-xl border border-indigo-200 bg-[#F9F7FF] hover:bg-[#6338F9] text-[#6338F9] hover:text-white disabled:opacity-40 text-xs font-bold flex items-center gap-2 transition-all cursor-pointer"
               >
                 <span>سوال قبلی</span>
@@ -915,7 +961,7 @@ export const ActiveExamView: React.FC<ActiveExamViewProps> = ({
 
             <button
               type="button"
-              onClick={() => onFinishExam(exam)}
+              onClick={() => setShowFinishConfirmation(true)}
               className="w-full min-h-[46px] py-3 px-4 rounded-xl bg-[#F3EEFF] hover:bg-[#6338F9] text-[#6338F9] hover:text-white border border-[#6338F9]/25 font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer"
             >
               <BarChart2 className="w-4 h-4" />
@@ -924,6 +970,11 @@ export const ActiveExamView: React.FC<ActiveExamViewProps> = ({
           </div>
         </aside>
       </main>
+      <dialog ref={finishDialogRef} className="finish-dialog" aria-labelledby="finish-title" onCancel={() => setShowFinishConfirmation(false)} onClose={() => setShowFinishConfirmation(false)}>
+        <h2 id="finish-title" className="text-xl font-bold">آماده‌ای نتیجه‌ات را ببینی؟</h2>
+        <p className="text-sm text-slate-600 leading-8 mt-4">از {toFarsiDigits(exam.questionCount)} سؤال، به {toFarsiDigits(exam.questions.filter(q => q.selectedOption !== null).length)} سؤال پاسخ دادی. بعد از پایان، پاسخ‌ها ثبت و کارنامه صادر می‌شود.</p>
+        <div className="grid grid-cols-2 gap-3 mt-6"><button autoFocus type="button" className="rounded-2xl border border-slate-200 p-3 text-sm" onClick={() => setShowFinishConfirmation(false)}>ادامهٔ آزمون</button><button type="button" className="soft-primary" onClick={() => onFinishExam(examRef.current)}>پایان و کارنامه</button></div>
+      </dialog>
     </div>
   );
 };

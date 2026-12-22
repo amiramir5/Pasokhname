@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { ExamSession } from '../types/exam';
 import { formatJalaliFull, formatJalaliShort } from '../utils/jalali';
 import { formatFarsiPercent, toFarsiDigits } from '../utils/farsi';
+import { getSubjectResults } from '../utils/scoring';
 
 interface SubjectTrendChartProps {
   exams: ExamSession[];
@@ -55,16 +56,16 @@ export const SubjectTrendChart: React.FC<SubjectTrendChartProps> = ({
   const series = useMemo(() => {
     const usable = exams
       .filter((exam) => exam.scoreSummary)
-      .map((exam) => {
+      .flatMap((exam) => {
         const takenAt = exam.completedAt || exam.createdAt;
-        return {
+        return getSubjectResults(exam).map(result => ({
           exam,
           x: toDayStart(takenAt),
           date: new Date(takenAt),
-          subject: subjectName(exam),
-          net: exam.scoreSummary!.netPercentage,
-          raw: exam.scoreSummary!.rawPercentage,
-        };
+          subject: result.subject,
+          net: exam.hasNegativeMarking ? result.score.netPercentage : result.score.rawPercentage,
+          raw: result.score.rawPercentage,
+        }));
       })
       .sort((a, b) => a.x - b.x);
 
