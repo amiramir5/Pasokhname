@@ -34,8 +34,9 @@ export async function requestGroq(apiKey: string, task: GroqTask, payload: {
   try { return JSON.parse(content); } catch { throw new Error('پاسخ Groq ساختار معتبر ندارد؛ دوباره تلاش کن.'); }
 }
 
-export function getAIProvider(): 'gemini' | 'groq' {
-  return localStorage.getItem('pasokhbarg_ai_provider') === 'groq' ? 'groq' : 'gemini';
+export function getAIProvider(): 'gemini' | 'groq' | 'custom' {
+  const provider = localStorage.getItem('pasokhbarg_ai_provider');
+  return provider === 'groq' || provider === 'custom' ? provider : 'gemini';
 }
 export function getGroqKey() { return sessionStorage.getItem('pasokhbarg_groq_key') || ''; }
 export function setGroqKey(key: string) {

@@ -5,6 +5,7 @@ import { AIModelPreference, BoundingBoxQuestion, OptionChoice } from '../types/e
 import { toFarsiDigits, fromFarsiDigits } from './farsi';
 import { FAST_MODEL } from './aiModels';
 import { callGroq, getAIProvider, GROQ_VISION_MODEL } from './groq';
+import { callCustomProvider, getCustomProvider } from './customProvider';
 import {
   testConnectionInBrowser,
   detectQuestionsInBrowser,
@@ -692,12 +693,17 @@ export async function detectQuestionsOnPageWithAI(
   let errorReason: string | undefined;
 
   try {
-    if (getAIProvider() === 'groq') {
-      const data = await callGroq('detect', { imageDataUrl: page.dataUrl, startingQuestionNumber });
-      if (!Array.isArray(data.questions)) throw new Error('Groq باکس معتبری برنگرداند.');
+    if (getAIProvider() !== 'gemini') {
+      const custom = getAIProvider() === 'custom';
+      const label = custom ? 'سرویس سفارشی' : 'Groq';
+      const data = await (custom ? callCustomProvider : callGroq)('detect', { imageDataUrl: page.dataUrl, startingQuestionNumber });
+      if (!Array.isArray(data.questions)) throw new Error(`${label} باکس معتبری برنگرداند.`);
       const boxes: BoundingBoxQuestion[] = [];
       for (const [index, raw] of data.questions.entries()) {
-        const coords = [raw.ymin, raw.xmin, raw.ymax, raw.xmax].map(Number);
+        if (!raw || typeof raw !== 'object') continue;
+        const source: unknown[] = Array.isArray(raw.box_2d) && raw.box_2d.length === 4 ? raw.box_2d : [raw.ymin, raw.xmin, raw.ymax, raw.xmax];
+        if (source.some(value => value == null || value === '')) continue;
+        const coords = source.map(Number);
         if (!coords.every(Number.isFinite)) continue;
         const [ymin, xmin, ymax, xmax] = coords.map(value => Math.max(0, Math.min(1000, value)));
         if (ymax - ymin < 15 || xmax - xmin < 20) continue;
@@ -706,8 +712,8 @@ export async function detectQuestionsOnPageWithAI(
         box.croppedDataUrl = await cropImageFromBoundingBox(page.dataUrl, box);
         boxes.push(box);
       }
-      if (!boxes.length) throw new Error('Groq سؤالی تشخیص نداد؛ برش دستی را بررسی کن.');
-      return { boxes, usedFallback: false, modelUsed: GROQ_VISION_MODEL, escalated: false };
+      if (!boxes.length) throw new Error(`${label} سؤالی تشخیص نداد؛ برش دستی را بررسی کن.`);
+      return { boxes, usedFallback: false, modelUsed: custom ? getCustomProvider().model : GROQ_VISION_MODEL, escalated: false };
     }
     const response = await fetch('/api/ai/detect-questions', {
       method: 'POST',
@@ -825,18 +831,20 @@ export async function extractAnswerKeyWithAI(params: {
   answers: Record<number, OptionChoice>;
   explanations: Record<number, string>;
 }> {
-  if (getAIProvider() === 'groq') {
-    const data = await callGroq('answers', params);
+  if (getAIProvider() !== 'gemini') {
+    const custom = getAIProvider() === 'custom';
+    const data = await (custom ? callCustomProvider : callGroq)('answers', params);
     const answers: Record<number, OptionChoice> = {};
     const explanations: Record<number, string> = {};
     for (const item of Array.isArray(data.answers) ? data.answers : []) {
+      if (!item || typeof item !== 'object') continue;
       const number = Number(item.questionNumber), option = Number(item.correctOption);
       if (Number.isInteger(number) && number > 0 && [1, 2, 3, 4].includes(option)) {
         answers[number] = option as OptionChoice;
         if (typeof item.explanation === 'string') explanations[number] = item.explanation;
       }
     }
-    if (!Object.keys(answers).length) throw new Error('Groq کلید معتبری پیدا نکرد؛ تصویر یا متن پاسخنامه را بررسی کن.');
+    if (!Object.keys(answers).length) throw new Error('سرویس انتخاب‌شده کلید معتبری پیدا نکرد؛ تصویر یا متن پاسخنامه را بررسی کن.');
     return { answers, explanations };
   }
   const response = await fetch('/api/ai/extract-answers', {
