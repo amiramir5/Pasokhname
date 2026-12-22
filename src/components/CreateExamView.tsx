@@ -245,7 +245,15 @@ export const CreateExamView: React.FC<CreateExamViewProps> = ({
     const fingerprint = cropFingerprint;
     setIsAnalyzingDifficulty(true); setDifficultyMessage('در حال بررسی نوع سؤال، استدلال، ترکیب مفاهیم، محاسبات و دام گزینه‌ها...');
     try {
-      const questions = await analyzeQuestionDifficulty(ready, done => setDifficultyMessage(`بررسی ${toFarsiDigits(done)} از ${toFarsiDigits(ready.length)} سؤال`));
+      const previous = difficultyEstimate.complete ? [] : difficultyEstimate.questions;
+      const done = new Set(previous.map(q => q.questionNumber));
+      const pending = ready.filter(b => !done.has(b.questionNumber));
+      const merge = (items: QuestionDifficulty[]) => [...previous, ...items].sort((a, b) => a.questionNumber - b.questionNumber);
+      const questions = merge(await analyzeQuestionDifficulty(pending, partial => {
+        if (currentFingerprint.current !== fingerprint) throw new Error('کادرها تغییر کردند؛ تحلیل را دوباره اجرا کن.');
+        setDifficultyAnalysis({ fingerprint, questions: merge(partial) });
+        setDifficultyMessage(`تحلیل ${toFarsiDigits(previous.length + partial.length)} از ${toFarsiDigits(ready.length)} سؤال`);
+      }));
       if (currentFingerprint.current !== fingerprint) { setDifficultyMessage('کادرها حین تحلیل تغییر کردند؛ تحلیل را دوباره اجرا کن.'); return; }
       setDifficultyAnalysis({ fingerprint, questions });
       setDifficultyMessage(`${toFarsiDigits(questions.length)} از ${toFarsiDigits(ready.length)} سؤال قابل تحلیل بود. این ارزیابی مدل است، نه سختی قطعی یا آماری.`);
@@ -910,11 +918,11 @@ export const CreateExamView: React.FC<CreateExamViewProps> = ({
                 </div>
                 <p className="text-[10.5px] text-slate-500 leading-relaxed">
                   بر اساس خود سؤال‌ها: میزان استدلال، ترکیب مفاهیم، محاسبات و دام گزینه‌ها.
-                  زمان، تعداد سؤال و آزمون‌های دیگر هیچ اثری ندارند. ابتدا برش‌ها را بازبینی کن.
+                  هر درخواست تا ۵ سؤال را بررسی می‌کند (برای Groq تا ۳ سؤال). زمان و تعداد سؤال‌ها در امتیاز نقشی ندارند.
                 </p>
                 <button type="button" onClick={handleAnalyzeDifficulty} disabled={isAnalyzingDifficulty || isSlicingQuestions || detectedBoxes.length === 0}
                   className="rounded-lg bg-[#6338F9] px-3 py-2 text-xs text-white disabled:opacity-50 hover:bg-[#5027D5] focus-visible:outline-2 focus-visible:outline-violet-600">
-                  {isAnalyzingDifficulty ? 'در حال تحلیل محتوای سؤال‌ها...' : 'تحلیل نوع و سختی سؤال‌ها با مدل'}
+                  {isAnalyzingDifficulty ? 'در حال تحلیل دسته‌ای…' : difficultyEstimate.questions.length && !difficultyEstimate.complete ? 'ادامهٔ تحلیل سؤال‌های باقی‌مانده' : 'تحلیل نوع و سختی سؤال‌ها با مدل'}
                 </button>
                 {difficultyMessage && <p role="status" className="text-xs text-slate-700">{difficultyMessage}</p>}
                 {difficultyEstimate.questions.length > 0 && <details className="text-xs text-slate-700"><summary className="cursor-pointer">دلیل سختی هر سؤال ({toFarsiDigits(difficultyEstimate.questions.length)})</summary>

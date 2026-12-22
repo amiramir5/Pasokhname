@@ -351,7 +351,7 @@ async function startServer() {
     const key = resolveApiKey(req);
     if (!key) { res.status(400).json({ error: 'کلید Gemini تنظیم نشده است.' }); return; }
     const { textInput, imagesBase64 } = req.body || {};
-    if (typeof textInput !== 'string' || !Array.isArray(imagesBase64) || imagesBase64.length < 1 || imagesBase64.length > 3 ||
+    if (typeof textInput !== 'string' || !Array.isArray(imagesBase64) || imagesBase64.length < 1 || imagesBase64.length > 5 ||
       imagesBase64.some(img => !img || typeof img.data !== 'string' || !/^data:image\/jpeg;base64,[A-Za-z0-9+/=\s]+$/.test(img.data))) {
       res.status(400).json({ error: 'تصویر سؤال معتبر نیست.' }); return;
     }

@@ -5,14 +5,33 @@ import { callCustomProvider } from './customProvider';
 import { callGroq, getAIProvider } from './groq';
 import { FAST_MODEL } from './aiModels';
 
-/** Batches keep image requests small; an incomplete batch is explicitly reported by the caller. */
-export async function analyzeQuestionDifficulty(boxes: BoundingBoxQuestion[], onProgress?: (done: number) => void): Promise<QuestionDifficulty[]> {
+export async function analyzeQuestionDifficulty(boxes: BoundingBoxQuestion[], onProgress?: (results: QuestionDifficulty[]) => void): Promise<QuestionDifficulty[]> {
+  const provider = getAIProvider();
+  const size = provider === 'groq' ? 3 : 5;
   const results: QuestionDifficulty[] = [];
-  for (let i = 0; i < boxes.length; i += 3) {
-    const batch = boxes.slice(i, i + 3);
+  let next = 0;
+  let failure: Error | undefined;
+  async function worker() {
+    while (!failure && next < boxes.length) {
+      const batch = boxes.slice(next, next + size);
+      next += size;
+      try {
+        results.push(...await assessBatch(batch, provider));
+        results.sort((a, b) => a.questionNumber - b.questionNumber);
+        onProgress?.([...results]);
+      } catch (error) {
+        failure = error instanceof Error ? error : new Error('تحلیل سختی ناموفق بود.');
+      }
+    }
+  }
+  await Promise.all([worker(), worker()]);
+  if (failure) throw failure;
+  return results;
+}
+
+async function assessBatch(batch: BoundingBoxQuestion[], provider: ReturnType<typeof getAIProvider>) {
     const textInput = batch.map((box, index) => `Image ${index + 1}: questionNumber=${box.questionNumber}.`).join('\n');
     const imagesBase64 = batch.map(box => ({ mimeType: 'image/jpeg', data: box.croppedDataUrl! }));
-    const provider = getAIProvider();
     let assessments: unknown;
     if (provider !== 'gemini') {
       const data = await (provider === 'custom' ? callCustomProvider : callGroq)('difficulty', { textInput, imagesBase64 });
@@ -38,8 +57,5 @@ export async function analyzeQuestionDifficulty(boxes: BoundingBoxQuestion[], on
         assessments = JSON.parse(data.text || '{}').assessments;
       }
     }
-    results.push(...parseDifficultyAssessments(assessments, batch.map(b => b.questionNumber)));
-    onProgress?.(Math.min(i + batch.length, boxes.length));
-  }
-  return results;
+    return parseDifficultyAssessments(assessments, batch.map(b => b.questionNumber));
 }
