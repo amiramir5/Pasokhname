@@ -6,6 +6,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
 import { requestGroq, GroqTask } from './src/utils/groq';
+import { callCustomProvider } from './src/utils/customProvider';
 
 dotenv.config();
 
@@ -283,6 +284,36 @@ async function startServer() {
 
   // Allow large payloads for PDF page images and high-res exam scans
   app.use(express.json({ limit: '50mb' }));
+  // Private local credentials never leave the server or enter the public bundle.
+  const localOnly: express.RequestHandler = (req, res, next) => {
+    const remote = req.socket.remoteAddress;
+    const origin = req.get('origin');
+    if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(remote || '') ||
+        !/^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(req.get('host') || '') ||
+        (origin && origin !== `${req.protocol}://${req.get('host')}`) ||
+        req.get('sec-fetch-site') === 'cross-site') {
+      res.status(403).json({ error: 'این اتصال فقط از برنامهٔ محلی همین دستگاه مجاز است.' });
+      return;
+    }
+    next();
+  };
+  app.get('/api/ai/custom/config', localOnly, (_req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({ configured: Boolean(process.env.CUSTOM_AI_API_KEY && process.env.CUSTOM_AI_BASE_URL && process.env.CUSTOM_AI_MODEL), baseUrl: process.env.CUSTOM_AI_BASE_URL || '', model: process.env.CUSTOM_AI_MODEL || '' });
+  });
+  app.post('/api/ai/custom', localOnly, async (req, res) => {
+    const { task, payload } = req.body || {};
+    if (!['test', 'detect', 'answers'].includes(task) || !payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      res.status(400).json({ error: 'درخواست سرویس سفارشی معتبر نیست.' }); return;
+    }
+    if (!process.env.CUSTOM_AI_API_KEY || !process.env.CUSTOM_AI_BASE_URL || !process.env.CUSTOM_AI_MODEL) {
+      res.status(400).json({ error: 'سرویس سفارشی در تنظیمات خصوصی سرور محلی تنظیم نشده است.' }); return;
+    }
+    try {
+      res.set('Cache-Control', 'no-store');
+      res.json(await callCustomProvider(task, payload, { baseUrl: process.env.CUSTOM_AI_BASE_URL, model: process.env.CUSTOM_AI_MODEL, apiKey: process.env.CUSTOM_AI_API_KEY }));
+    } catch (error) { res.status(502).json({ error: error instanceof Error ? error.message : 'خطای سرویس سفارشی' }); }
+  });
   app.post('/api/ai/groq', async (req, res) => {
     // A local proxy must not become a cross-origin relay for the server's API key.
     const origin = req.get('origin');

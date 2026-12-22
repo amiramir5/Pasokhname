@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Sparkles } from 'lucide-react';
 import { callGroq, getAIProvider, getGroqKey, setGroqKey, GROQ_VISION_MODEL } from '../utils/groq';
 import { callCustomProvider, clearCustomProviderKey, getCustomProvider, saveCustomProvider } from '../utils/customProvider';
@@ -10,6 +10,22 @@ export function AIProviderSettings() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch('/api/ai/custom/config', { signal: controller.signal }).then(async response => {
+      if (!response.ok || !(response.headers.get('content-type') || '').includes('application/json')) return;
+      const data = await response.json();
+      if (!data.configured || controller.signal.aborted) return;
+      const current = getCustomProvider();
+      if (current.baseUrl && !current.useServer) return;
+      const config = { baseUrl: data.baseUrl, model: data.model, apiKey: '', useServer: true };
+      saveCustomProvider(config); setCustom(config);
+      if (!current.baseUrl || !localStorage.getItem('pasokhbarg_ai_provider')) {
+        localStorage.setItem('pasokhbarg_ai_provider', 'custom'); setProvider('custom');
+      }
+    }).catch(() => {});
+    return () => controller.abort();
+  }, []);
   return <section className="bg-white rounded-2xl border border-indigo-100/80 p-6 space-y-4" aria-labelledby="ai-provider-heading">
     <h2 id="ai-provider-heading" className="font-bold flex items-center gap-2"><Sparkles size={20} />سرویس پردازش تصویر و پاسخنامه</h2>
     <label className="field-label">ارائه‌دهنده<select value={provider} onChange={e => {
@@ -17,12 +33,13 @@ export function AIProviderSettings() {
       localStorage.setItem('pasokhbarg_ai_provider', value); setProvider(value); setMessage('');
     }} disabled={busy}><option value="gemini">Google Gemini</option><option value="groq">Groq — مدل تصویری با پلن رایگان</option><option value="custom">سرویس سفارشی — سازگار با OpenAI</option></select></label>
     {provider === 'custom' && <>
+      {custom.useServer && <p role="status" className="text-sm text-emerald-800 leading-7">اتصال خصوصی این دستگاه آماده است؛ کلید روی سرور محلی ذخیره شده و نیازی به ورود کلید نداری.</p>}
       <p className="text-sm text-slate-700 leading-7">مدل بینایی دلخواهت را برای تشخیص محدودهٔ سؤال و استخراج پاسخنامه وصل کن. برش نهایی روی دستگاه انجام می‌شود؛ تصویر و متن انتخابی مستقیماً به آدرس زیر ارسال می‌شوند. فقط آدرس سرویس مورد اعتمادت را وارد کن.</p>
       <fieldset disabled={busy} className="space-y-4">
-        <label className="field-label">آدرس پایهٔ API یا آدرس کامل Chat Completions<input type="url" dir="ltr" autoComplete="off" spellCheck={false} placeholder="https://api.example.com/v1" value={custom.baseUrl} onChange={e => { setCustom({ ...custom, baseUrl: e.target.value }); setMessage(''); }} /></label>
-        <label className="field-label">نام دقیق مدل بینایی<input dir="ltr" autoComplete="off" spellCheck={false} placeholder="provider/vision-model" value={custom.model} onChange={e => { setCustom({ ...custom, model: e.target.value }); setMessage(''); }} /></label>
-        <label className="field-label">کلید API سرویس سفارشی<input type="password" dir="ltr" autoComplete="off" spellCheck={false} placeholder="sk-…" value={custom.apiKey} onChange={e => { setCustom({ ...custom, apiKey: e.target.value }); setMessage(''); }} /></label>
-        <p className="text-xs text-slate-600 leading-6">آدرس باید مسیر نسخهٔ سرویس (مثل /v1) را هم داشته باشد. کلید فقط تا پایان نشست همین تب نگهداری می‌شود؛ آدرس و مدل روی این مرورگر می‌مانند. کلید خالی برای سرویس محلی بدون احراز هویت مجاز است. سرویس باید CORS و قالب OpenAI Chat Completions را پشتیبانی کند؛ برای اجرای محلی می‌توانی از http://localhost استفاده کنی.</p>
+        <label className="field-label">آدرس پایهٔ API یا آدرس کامل Chat Completions<input disabled={custom.useServer} type="url" dir="ltr" autoComplete="off" spellCheck={false} placeholder="https://api.example.com/v1" value={custom.baseUrl} onChange={e => { setCustom({ ...custom, baseUrl: e.target.value }); setMessage(''); }} /></label>
+        <label className="field-label">نام دقیق مدل بینایی<input disabled={custom.useServer} dir="ltr" autoComplete="off" spellCheck={false} placeholder="provider/vision-model" value={custom.model} onChange={e => { setCustom({ ...custom, model: e.target.value }); setMessage(''); }} /></label>
+        {!custom.useServer && <label className="field-label">کلید API سرویس سفارشی<input type="password" dir="ltr" autoComplete="off" spellCheck={false} placeholder="sk-…" value={custom.apiKey} onChange={e => { setCustom({ ...custom, apiKey: e.target.value }); setMessage(''); }} /></label>}
+        <p className="text-xs text-slate-600 leading-6">{custom.useServer ? 'کلید در فایل خصوصی .env همین دستگاه است و به مرورگر فرستاده نمی‌شود. این اتصال در نسخهٔ محلی فعال است، نه سایت عمومی گیت‌هاب. برنامهٔ OUR FREE MODEL باید باز و سرویسش فعال باشد.' : 'آدرس باید مسیر نسخهٔ سرویس (مثل /v1) را هم داشته باشد. کلید فقط تا پایان نشست همین تب نگهداری می‌شود؛ آدرس و مدل روی این مرورگر می‌مانند. کلید خالی برای سرویس محلی بدون احراز هویت مجاز است. سرویس باید CORS و قالب OpenAI Chat Completions را پشتیبانی کند؛ برای اجرای محلی می‌توانی از http://localhost استفاده کنی.'}</p>
         <div className="flex flex-wrap gap-3">
           <button type="button" className="px-4 py-3 rounded-2xl bg-violet-600 text-white font-bold disabled:opacity-60" onClick={() => {
             try { saveCustomProvider(custom); setFailed(false); setMessage('تنظیمات سرویس سفارشی ذخیره شد.'); }
@@ -38,7 +55,7 @@ export function AIProviderSettings() {
             } catch (error) { setFailed(true); setMessage(error instanceof Error ? error.message : 'تست اتصال ناموفق بود.'); }
             finally { setBusy(false); }
           }}>{busy ? 'در حال بررسی…' : 'ذخیره و تست اتصال'}</button>
-          <button type="button" className="px-4 py-3 rounded-2xl bg-slate-100" onClick={() => { clearCustomProviderKey(); setCustom({ ...custom, apiKey: '' }); setFailed(false); setMessage('کلید سرویس سفارشی از این تب حذف شد.'); }}>حذف کلید تب</button>
+          {!custom.useServer && <button type="button" className="px-4 py-3 rounded-2xl bg-slate-100" onClick={() => { clearCustomProviderKey(); setCustom({ ...custom, apiKey: '' }); setFailed(false); setMessage('کلید سرویس سفارشی از این تب حذف شد.'); }}>حذف کلید تب</button>}
         </div>
       </fieldset>
       <p className="text-xs text-slate-600 leading-6">پس از ویرایش، تنظیمات را ذخیره کن. انتخاب مدل Gemini در سایر بخش‌ها روی این سرویس اثری ندارد. نتیجهٔ برش را بازبینی کن؛ مدل متنی برای تشخیص تصویر کافی نیست.</p>

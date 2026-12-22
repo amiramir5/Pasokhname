@@ -47,3 +47,16 @@ test('HTTP and network failures are actionable without exposing key or raw respo
     await assert.rejects(callCustomProvider('test', {}, config), /CORS/);
   } finally { globalThis.fetch = original; }
 });
+
+test('private local mode uses same-origin proxy without sending a key or endpoint', async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, '/api/ai/custom');
+    assert.equal((options?.headers as Record<string, string>).Authorization, undefined);
+    assert.deepEqual(JSON.parse(String(options?.body)), { task: 'test', payload: {} });
+    return Response.json({ ok: true });
+  };
+  try {
+    assert.deepEqual(await callCustomProvider('test', {}, { baseUrl: '', model: '', apiKey: '', useServer: true }), { ok: true });
+  } finally { globalThis.fetch = original; }
+});

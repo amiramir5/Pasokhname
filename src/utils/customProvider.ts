@@ -2,6 +2,7 @@ export interface CustomProviderConfig {
   baseUrl: string;
   model: string;
   apiKey: string;
+  useServer?: boolean;
 }
 
 type Task = 'test' | 'detect' | 'answers';
@@ -34,14 +35,14 @@ export function completionUrl(baseUrl: string): string {
 export function getCustomProvider(): CustomProviderConfig {
   try {
     const stored = JSON.parse(localStorage.getItem('pasokhbarg_custom_provider') || '{}');
-    return { baseUrl: typeof stored.baseUrl === 'string' ? stored.baseUrl : '', model: typeof stored.model === 'string' ? stored.model : '', apiKey: sessionStorage.getItem('pasokhbarg_custom_key') || '' };
+    return { baseUrl: typeof stored.baseUrl === 'string' ? stored.baseUrl : '', model: typeof stored.model === 'string' ? stored.model : '', apiKey: sessionStorage.getItem('pasokhbarg_custom_key') || '', useServer: stored.useServer === true };
   } catch { return { baseUrl: '', model: '', apiKey: '' }; }
 }
 
 export function saveCustomProvider(config: CustomProviderConfig) {
   completionUrl(config.baseUrl);
   if (!config.model.trim()) throw new Error('نام دقیق مدل را وارد کن.');
-  localStorage.setItem('pasokhbarg_custom_provider', JSON.stringify({ baseUrl: config.baseUrl.trim(), model: config.model.trim() }));
+  localStorage.setItem('pasokhbarg_custom_provider', JSON.stringify({ baseUrl: config.baseUrl.trim(), model: config.model.trim(), useServer: config.useServer === true }));
   if (config.apiKey.trim()) sessionStorage.setItem('pasokhbarg_custom_key', config.apiKey.trim());
   else sessionStorage.removeItem('pasokhbarg_custom_key');
 }
@@ -58,6 +59,16 @@ export function parseProviderResult(content: string): ProviderResult {
 
 /** Direct browser transport also works on GitHub Pages, without an arbitrary-URL server proxy. */
 export async function callCustomProvider(task: Task, payload: Payload, config = getCustomProvider()): Promise<ProviderResult> {
+  if (config.useServer) {
+    const response = await fetch('/api/ai/custom', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ task, payload }), signal: AbortSignal.timeout(125000),
+    });
+    if (!(response.headers.get('content-type') || '').includes('application/json')) throw new Error('اتصال خودکار فقط در نسخهٔ محلی پاسخنامه فعال است؛ نسخهٔ گیت‌هاب به کلید خصوصی این دستگاه دسترسی ندارد.');
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'اتصال به سرویس محلی ناموفق بود.');
+    return data;
+  }
   const endpoint = completionUrl(config.baseUrl);
   if (!config.model.trim()) throw new Error('نام مدل سفارشی را در تنظیمات وارد کن.');
   const images = payload.imageDataUrl ? [payload.imageDataUrl] : (payload.imagesBase64 || []).map(image => image.data.startsWith('data:') ? image.data : `data:${image.mimeType};base64,${image.data}`);
