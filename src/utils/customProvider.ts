@@ -35,9 +35,16 @@ export function completionUrl(baseUrl: string): string {
   return url.toString();
 }
 
+export const pagesMode = typeof location !== 'undefined' && location.origin === 'https://amiramir5.github.io';
+export const customServerUrl = pagesMode ? 'http://127.0.0.1:3179/api/ai/custom' : '/api/ai/custom';
+export const ofmPreset = { baseUrl: 'http://127.0.0.1:18900/v1', model: 'deepseek-v4.1-flash-free' };
+
 export function getCustomProvider(): CustomProviderConfig {
   try {
     const stored = JSON.parse(localStorage.getItem('pasokhbarg_custom_provider') || '{}');
+    if (pagesMode && stored.baseUrl === ofmPreset.baseUrl && stored.model === ofmPreset.model && !stored.direct && !sessionStorage.getItem('pasokhbarg_custom_key')) {
+      return { ...ofmPreset, useServer: true, apiKey: '' };
+    }
     return { baseUrl: typeof stored.baseUrl === 'string' ? stored.baseUrl : '', model: typeof stored.model === 'string' ? stored.model : '', apiKey: sessionStorage.getItem('pasokhbarg_custom_key') || '', useServer: stored.useServer === true };
   } catch { return { baseUrl: '', model: '', apiKey: '' }; }
 }
@@ -45,7 +52,7 @@ export function getCustomProvider(): CustomProviderConfig {
 export function saveCustomProvider(config: CustomProviderConfig) {
   completionUrl(config.baseUrl);
   if (!config.model.trim()) throw new Error('نام دقیق مدل را وارد کن.');
-  localStorage.setItem('pasokhbarg_custom_provider', JSON.stringify({ baseUrl: config.baseUrl.trim(), model: config.model.trim(), useServer: config.useServer === true }));
+  localStorage.setItem('pasokhbarg_custom_provider', JSON.stringify({ baseUrl: config.baseUrl.trim(), model: config.model.trim(), useServer: config.useServer === true, direct: !config.useServer }));
   if (config.apiKey.trim()) sessionStorage.setItem('pasokhbarg_custom_key', config.apiKey.trim());
   else sessionStorage.removeItem('pasokhbarg_custom_key');
 }
@@ -63,10 +70,11 @@ export function parseProviderResult(content: string): ProviderResult {
 /** Direct browser transport also works on GitHub Pages, without an arbitrary-URL server proxy. */
 export async function callCustomProvider(task: Task, payload: Payload, config = getCustomProvider()): Promise<ProviderResult> {
   if (config.useServer) {
-    const response = await fetch('/api/ai/custom', {
+    const response = await fetch(customServerUrl, {
+      credentials: 'omit', redirect: 'error',
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ task, payload }), signal: AbortSignal.timeout(125000),
-    });
+    }).catch(() => { throw new Error('سرور محلی پاسخ نداد. start-pages.cmd را اجرا کن و دسترسی مرورگر به شبکهٔ محلی را بررسی کن.'); });
     if (!(response.headers.get('content-type') || '').includes('application/json')) throw new Error('اتصال خودکار فقط در نسخهٔ محلی پاسخنامه فعال است؛ نسخهٔ گیت‌هاب به کلید خصوصی این دستگاه دسترسی ندارد.');
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'اتصال به سرویس محلی ناموفق بود.');

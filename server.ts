@@ -289,15 +289,28 @@ async function startServer() {
   const localOnly: express.RequestHandler = (req, res, next) => {
     const remote = req.socket.remoteAddress;
     const origin = req.get('origin');
+    const pages = process.env.ALLOW_PASOKHNAME_PAGES === '1' && origin === 'https://amiramir5.github.io';
     if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(remote || '') ||
         !/^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(req.get('host') || '') ||
-        (origin && origin !== `${req.protocol}://${req.get('host')}`) ||
-        req.get('sec-fetch-site') === 'cross-site') {
+        (!pages && ((origin && origin !== `${req.protocol}://${req.get('host')}`) ||
+        req.get('sec-fetch-site') === 'cross-site'))) {
       res.status(403).json({ error: 'این اتصال فقط از برنامهٔ محلی همین دستگاه مجاز است.' });
       return;
     }
+    if (pages) {
+      res.vary('Origin');
+      res.set('Access-Control-Allow-Origin', origin);
+      if (req.method === 'OPTIONS') {
+        res.set('Access-Control-Allow-Methods', 'GET, POST');
+        res.set('Access-Control-Allow-Headers', 'Content-Type');
+        res.set('Access-Control-Allow-Private-Network', 'true');
+        res.sendStatus(204); return;
+      }
+      if (req.method === 'POST' && !req.is('application/json')) { res.sendStatus(415); return; }
+    }
     next();
   };
+  app.options(['/api/ai/custom', '/api/ai/custom/config'], localOnly, (_req, res) => res.sendStatus(204));
   app.get('/api/ai/custom/config', localOnly, (_req, res) => {
     res.set('Cache-Control', 'no-store');
     res.json({ configured: Boolean(process.env.CUSTOM_AI_API_KEY && process.env.CUSTOM_AI_BASE_URL && process.env.CUSTOM_AI_MODEL), baseUrl: process.env.CUSTOM_AI_BASE_URL || '', model: process.env.CUSTOM_AI_MODEL || '' });
@@ -777,7 +790,7 @@ ${textInput ? `\nمتن پاسخنامه/کلید:\n${textInput}` : ''}`;
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  app.listen(PORT, process.env.ALLOW_PASOKHNAME_PAGES === '1' ? '127.0.0.1' : '0.0.0.0', () => {
     console.log(`Pasokhbarg Server running on http://localhost:${PORT}`);
   });
 }
