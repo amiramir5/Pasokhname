@@ -28,6 +28,7 @@ import {
   extractAnswerKeyWithAI,
 } from '../utils/pdfAndVision';
 import { PdfPagePicker } from './PdfPagePicker';
+import { QuestionReviewDialog } from './QuestionReviewDialog';
 import { getExamSections, getSectionRanges } from '../utils/examSections';
 
 interface ReportCardViewProps {
@@ -598,18 +599,19 @@ export const ReportCardView: React.FC<ReportCardViewProps> = ({
                   <div className="flex items-center gap-1.5 text-[11px] text-slate-400 tabular-farsi">
                     <Clock className="w-3 h-3" />
                     <span>{formatFarsiTimer(q.timeSpentSeconds)}</span>
-                    {(q.croppedImageUrl || q.explanation || q.note) && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setPreviewQuestionIndex(previewQuestionIndex === idx ? null : idx)
-                        }
-                        className="text-[#6338F9] hover:underline flex items-center gap-0.5 cursor-pointer"
-                        title="مشاهده تصویر سوال و توضیحات"
-                      >
-                        <Eye className="w-3.5 h-3.5" />
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={(event) => {
+                        event.currentTarget.focus({ preventScroll: true });
+                        setPreviewQuestionIndex(idx);
+                      }}
+                      className="text-[#6338F9] hover:bg-indigo-50 rounded-lg min-w-11 min-h-11 flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-indigo-600"
+                      title="بررسی سؤال و پاسخ"
+                      aria-label={`بررسی سؤال ${toFarsiDigits(q.questionNumber)}`}
+                      aria-haspopup="dialog"
+                    >
+                      <Eye className="w-4 h-4" aria-hidden="true" />
+                    </button>
                   </div>
                 </div>
 
@@ -645,43 +647,16 @@ export const ReportCardView: React.FC<ReportCardViewProps> = ({
           })}
         </div>
 
-        {/* پیش‌نمایش تصویر سوال یا توضیح در صورت کلیک روی آیکون چشم */}
         {previewQuestionIndex !== null && exam.questions[previewQuestionIndex] && (
-          <div className="p-4 rounded-2xl bg-[#FAF8FF] border border-indigo-200 space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-[#6338F9] tabular-farsi">
-                بررسی سوال شماره{' '}
-                {toFarsiDigits(exam.questions[previewQuestionIndex].questionNumber)}
-              </span>
-              <button
-                type="button"
-                onClick={() => setPreviewQuestionIndex(null)}
-                className="text-xs text-slate-500 hover:text-slate-800 cursor-pointer"
-              >
-                بستن پیش‌نمایش
-              </button>
-            </div>
-            {exam.questions[previewQuestionIndex].croppedImageUrl && (
-              <img
-                src={exam.questions[previewQuestionIndex].croppedImageUrl}
-                alt="تصویر سوال"
-                referrerPolicy="no-referrer"
-                className="max-h-64 rounded-xl border border-slate-200 mx-auto object-contain bg-white p-2"
-              />
-            )}
-            {exam.questions[previewQuestionIndex].explanation && (
-              <p className="text-xs text-slate-700 leading-relaxed bg-white p-3 rounded-xl border border-slate-200">
-                <strong className="text-[#6338F9]">پاسخ تشریحی: </strong>
-                {exam.questions[previewQuestionIndex].explanation}
-              </p>
-            )}
-            {exam.questions[previewQuestionIndex].note && (
-              <p className="text-xs text-slate-600 leading-relaxed bg-white p-3 rounded-xl border border-slate-200">
-                <strong>یادداشت شما: </strong>
-                {exam.questions[previewQuestionIndex].note}
-              </p>
-            )}
-          </div>
+          <QuestionReviewDialog
+            question={exam.questions[previewQuestionIndex]}
+            optionLabelStyle={optionLabelStyle}
+            hasPrevious={previewQuestionIndex > 0}
+            hasNext={previewQuestionIndex < exam.questions.length - 1}
+            onPrevious={() => setPreviewQuestionIndex(Math.max(0, previewQuestionIndex - 1))}
+            onNext={() => setPreviewQuestionIndex(Math.min(exam.questions.length - 1, previewQuestionIndex + 1))}
+            onClose={() => setPreviewQuestionIndex(null)}
+          />
         )}
       </section>
     </div>
